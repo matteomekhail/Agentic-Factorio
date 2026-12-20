@@ -8,6 +8,7 @@
 -- inventory delta, not the return value.
 local companion = require("scripts.companion")
 local approach = require("scripts.actions.approach")
+local stats = require("scripts.stats")
 
 local M = {}
 
@@ -62,6 +63,7 @@ local function run_mining_op(task, c, m)
   for _, name in ipairs(m.op_products) do
     local g = inv.get_item_count(name) - before[name]
     if g > 0 then
+      stats.record_produced(c, name, g)
       m.gained[name] = (m.gained[name] or 0) + g
     end
   end

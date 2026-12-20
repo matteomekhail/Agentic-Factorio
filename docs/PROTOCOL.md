@@ -1,9 +1,9 @@
-# Mod ↔ Companion protocol (v3 — executable contract)
+# Mod ↔ Companion protocol (v5 — executable contract)
 
 The runtime method manifest and envelope validator live in
 `companion/src/protocol/contract.ts`. A conformance test verifies that every
 method registered by the Lua mod appears in that manifest. `ping` returns
-`protocol_version: 4`; incompatible clients must fail with an actionable error.
+`protocol_version: 5`; incompatible clients must fail with an actionable error.
 
 This file is the **single source of truth** for the JSON contract between the Factorio mod
 (`mod/agentic-companion`) and the companion app (`companion/`). Both sides must conform to it.
@@ -383,6 +383,38 @@ same time.
   queue_length, vehicle?, dead?}]`.
 - On the TS side the tool registry injects `companion` automatically: every tool schema
   gains the optional field and a scoped Bridge merges it into all mod calls.
+
+## v5 — production statistics, equipment grid & robot planning
+
+### Production statistics
+
+`production_stats` — `{ window?: "5s"|"1m"|"10m"|"1h"|"10h"|"50h"|"250h"|"1000h", names?: string[], kind?: "both"|"item"|"fluid", top?: 20 }` →
+`{ window, surface, rows: [{name, kind, produced_per_min, consumed_per_min, net_per_min, produced_all_time, consumed_all_time}], total_rows }`
+Queries the force's item and fluid production statistics on the current surface over any
+standard production-statistics timeframe. Hand-crafting and script mining record their
+produced flows explicitly via `stats.record_produced`.
+
+### Equipment grid (and grid-preserving armor swaps)
+
+`equip` swaps armor with `LuaItemStack.swap_stack` so installed equipment grids are
+preserved across armor swaps. `get_state` and `check_inventory` include a compact `grid`
+summary inside `equipment` whenever the equipped armor has a grid.
+
+- `equipment_grid` — `{}` → `{ width, height, counts, equipment: [{name, position:{x,y}, energy_kj?, max_energy_kj?, shield?, max_shield?}], generator_kw, solar_kw, battery_kj, battery_capacity_kj, shield, max_shield, movement_bonus, inventory_bonus }`
+- `equip_equipment` — `{ name, count?: 1, position?: {x,y} }` → `{ name, placed, requested, grid }`. Consumes real item(s) from the companion's main inventory before `grid.put` and restores on failure.
+- `unequip_equipment` — `{ name?, count?: 1, position?: {x,y}, all?: false }` → `{ removed: {name: count}, grid }`. Returns removed equipment to the main inventory (spilling overflow).
+
+### Robot planning (ghosts, upgrades/downgrades, robot deconstruction)
+
+All robot planning RPCs are instant and preserve fair-play invariants: `plan_build` only
+creates `entity-ghost` entities (never calls `revive()`, never mints items), and
+`plan_deconstruct` is consent-gated (`confirm: true`).
+
+- `plan_build` — `{ steps?: [{item?, entity?, position:{x,y}, direction?, recipe?, type?}], label?, book?, player?, blueprint_string?, anchor?: {x,y}, direction?: 0|4|8|12, force_build?: true }` → `{ placed, failed, total, obstacles_marked, failures?, skipped? }`. Marks obstructing trees/rocks for robot deconstruction when `force_build` is true.
+- `plan_upgrade` — `{ from, to, quality?, center?: {x,y}, radius?: 30, area?: {left_top, right_bottom} }` → `{ from, to, quality?, matched, ordered, rejected }`. Supports both upgrades and downgrades using `LuaEntity.order_upgrade`.
+- `plan_deconstruct` — `{ confirm: true, center?: {x,y}, radius?: 20, area?: {left_top, right_bottom}, names?, trees_and_rocks_only?: false }` → `{ marked, already_marked, skipped }`.
+- `cancel_plan` — `{ kind?: "all"|"ghosts"|"upgrades"|"deconstruction", center?: {x,y}, radius?: 30, area?: {left_top, right_bottom}, names? }` → `{ ghosts_removed, upgrades_cancelled, deconstructions_cancelled }`.
+- `plan_status` — `{ center?: {x,y}, radius?: 60, area?: {left_top, right_bottom} }` → `{ surface, area, ghosts_total, ghosts, upgrades_total, upgrades, deconstructions_total, deconstructions, roboports_in_area, networks, personal_roboport? }`.
 
 ## Conventions
 

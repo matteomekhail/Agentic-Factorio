@@ -13,10 +13,12 @@ local equipment = require("scripts.equipment")
 local spatial = require("scripts.spatial")
 local blueprint = require("scripts.blueprint")
 local screenshot = require("scripts.screenshot")
+local stats = require("scripts.stats")
+local plans = require("scripts.plans")
 
 rpc.register("ping", function()
   return {
-    protocol_version = 4,
+    protocol_version = 5,
     mod_version = script.active_mods["agentic-companion"],
     factorio_version = script.active_mods["base"],
     tick = game.tick,
@@ -33,6 +35,15 @@ rpc.register("inspect", inspect.inspect)
 rpc.register("analyze_factory", analyze.analyze_factory)
 rpc.register("start_research", research.start_research)
 rpc.register("equip", equipment.equip)
+rpc.register("equipment_grid", equipment.equipment_grid)
+rpc.register("equip_equipment", equipment.equip_equipment)
+rpc.register("unequip_equipment", equipment.unequip_equipment)
+rpc.register("production_stats", stats.production_stats)
+rpc.register("plan_build", plans.plan_build)
+rpc.register("plan_upgrade", plans.plan_upgrade)
+rpc.register("plan_deconstruct", plans.plan_deconstruct)
+rpc.register("cancel_plan", plans.cancel_plan)
+rpc.register("plan_status", plans.plan_status)
 rpc.register("scan_area", spatial.scan_area)
 rpc.register("can_place", spatial.can_place)
 rpc.register("find_buildable_area", spatial.find_buildable_area)

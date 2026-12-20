@@ -6,17 +6,27 @@ import {
   type AnalyzeFactoryResult,
   asArray,
   type BuildableArea,
+  type CancelPlanResult,
   type CanPlaceResult,
   type DescribePrototypesResult,
+  type EquipEquipmentResult,
+  type EquipmentGridResult,
+  type EquipmentGridSummary,
   type EquipResult,
   type GetStateResult,
   type ImportedBlueprint,
   type InspectResult,
+  type PlanBuildResult,
+  type PlanDeconstructResult,
+  type PlanStatusResult,
+  type PlanUpgradeResult,
+  type ProductionStatsResult,
   type PrototypeInfo,
   type ScanAreaResult,
   type SpawnResult,
   type StartResearchResult,
   type Task,
+  type UnequipEquipmentResult,
 } from "../types.js";
 import { captureView } from "../vision.js";
 import type { ToolSpec } from "./adapter.js";
@@ -36,6 +46,47 @@ const DIR_NAMES: Record<number, string> = {
 };
 const dirName = (d: number): string => DIR_NAMES[d] ?? `direction ${d}`;
 
+function formatGridBrief(grid: EquipmentGridSummary): string {
+  const counts = Object.entries(grid.counts ?? {});
+  const items = counts.length > 0
+    ? counts.map(([n, q]) => `${n} x${q}`).join(", ")
+    : "empty";
+  const extras: string[] = [];
+  if (grid.generator_kw > 0) extras.push(`gen ${num(grid.generator_kw)} kW`);
+  if (grid.solar_kw > 0) extras.push(`solar ${num(grid.solar_kw)} kW`);
+  if (grid.max_shield > 0) extras.push(`shield ${grid.shield}/${grid.max_shield}`);
+  if (grid.movement_bonus > 0) extras.push(`+${Math.round(grid.movement_bonus * 100)}% speed`);
+  if (grid.inventory_bonus > 0) extras.push(`+${grid.inventory_bonus} slots`);
+  const statStr = extras.length > 0 ? ` (${extras.join(", ")})` : "";
+  return `grid ${grid.width}x${grid.height}: ${items}${statStr}`;
+}
+
+function formatGridDetail(grid: EquipmentGridResult): string {
+  const lines = [`Armor equipment grid (${grid.width}x${grid.height}):`];
+  const entries = asArray(grid.equipment);
+  if (entries.length === 0) {
+    lines.push("Empty.");
+  } else {
+    for (const eq of entries) {
+      const extras: string[] = [];
+      if (eq.max_energy_kj) extras.push(`energy ${num(eq.energy_kj ?? 0)}/${num(eq.max_energy_kj)} kJ`);
+      if (eq.max_shield) extras.push(`shield ${eq.shield ?? 0}/${eq.max_shield}`);
+      const suffix = extras.length > 0 ? ` (${extras.join(", ")})` : "";
+      lines.push(`- ${eq.name} at (${eq.position.x}, ${eq.position.y})${suffix}`);
+    }
+  }
+  const stats = [
+    `generator ${num(grid.generator_kw)} kW`,
+    `solar ${num(grid.solar_kw)} kW`,
+    `battery ${num(grid.battery_kj)}/${num(grid.battery_capacity_kj)} kJ`,
+    `shield ${grid.shield}/${grid.max_shield}`,
+  ];
+  if (grid.movement_bonus > 0) stats.push(`movement +${Math.round(grid.movement_bonus * 100)}%`);
+  if (grid.inventory_bonus > 0) stats.push(`inventory +${grid.inventory_bonus} slots`);
+  lines.push(`Stats: ${stats.join("; ")}.`);
+  return lines.join("\n");
+}
+
 export function formatState(state: GetStateResult): string {
   const lines: string[] = [];
 
@@ -53,10 +104,11 @@ export function formatState(state: GetStateResult): string {
     if (c.equipment) {
       const eq = c.equipment;
       const ammo = Object.entries(eq.ammo ?? {});
+      const gridNote = eq.grid ? `; ${formatGridBrief(eq.grid)}` : "";
       lines.push(
         `Equipment — gun: ${eq.gun ?? "none"}; ammo: ${
           ammo.length > 0 ? ammo.map(([n, q]) => `${n} x${q}`).join(", ") : "none"
-        }; armor: ${eq.armor ?? "none"}.`,
+        }; armor: ${eq.armor ?? "none"}${gridNote}.`,
       );
     }
     if (c.active_task) {
@@ -398,10 +450,11 @@ export function toolSpecs(): ToolSpec[] {
         ];
         if (res.equipment) {
           const ammo = Object.entries(res.equipment.ammo ?? {});
+          const gridNote = res.equipment.grid ? `; ${formatGridBrief(res.equipment.grid)}` : "";
           parts.push(
             `Equipped — gun: ${res.equipment.gun ?? "none"}; ammo: ${
               ammo.length > 0 ? ammo.map(([n, q]) => `${n} x${q}`).join(", ") : "none"
-            }; armor: ${res.equipment.armor ?? "none"}.`,
+            }; armor: ${res.equipment.armor ?? "none"}${gridNote}.`,
           );
         }
         return parts.join(" ");
@@ -1016,7 +1069,7 @@ export function toolSpecs(): ToolSpec[] {
 
     spec(
       "equip",
-      'Equip a gun, ammo and/or armor from your main inventory into your equipment slots (e.g. gun "pistol", ammo "firearm-magazine", armor "light-armor"). Required before fight. Craft or ask for the items first if you have none. Returns what you now have equipped.',
+      'Equip a gun, ammo and/or armor from your main inventory into your equipment slots (e.g. gun "pistol", ammo "firearm-magazine", armor "modular-armor"). Armor swaps preserve installed equipment grids. Required before fight. Returns what you now have equipped.',
       z.object({
         gun: z.string().optional(),
         ammo: z.string().optional(),
@@ -1027,7 +1080,345 @@ export function toolSpecs(): ToolSpec[] {
         const ammoText = res.ammo && Object.keys(res.ammo).length > 0
           ? Object.entries(res.ammo).map(([n, c]) => `${n} x${c}`).join(", ")
           : "no ammo";
-        return `Equipped — gun: ${res.gun ?? "none"}, ammo: ${ammoText}, armor: ${res.armor ?? "none"}.`;
+        const gridNote = res.grid ? `; ${formatGridBrief(res.grid)}` : "";
+        return `Equipped — gun: ${res.gun ?? "none"}, ammo: ${ammoText}, armor: ${res.armor ?? "none"}${gridNote}.`;
+      },
+    ),
+
+    spec(
+      "equipment_grid",
+      "Inspect the equipped armor's equipment grid: grid dimensions, every installed module with coordinates (reactors, solar panels, batteries, shields, personal laser defense, personal roboports, exoskeletons), and total power/shield/movement/inventory bonuses.",
+      z.object({}),
+      async (bridge) => {
+        const grid = await bridge.call<EquipmentGridResult>("equipment_grid", {});
+        return formatGridDetail(grid);
+      },
+    ),
+
+    spec(
+      "equip_equipment",
+      'Insert equipment from your main inventory into your equipped armor\'s equipment grid (e.g. "fission-reactor-equipment", "personal-laser-defense-equipment", "personal-roboport-equipment", "battery-equipment", "energy-shield-equipment", "exoskeleton-equipment"). Consumes real item(s) from inventory; omit position to auto-place in the first free slot.',
+      z.object({
+        name: z.string().min(1).describe('equipment item name, e.g. "fission-reactor-equipment"'),
+        count: z.number().int().min(1).max(20).optional().describe("how many to insert (default 1; omit position when count > 1)"),
+        x: z.number().int().min(0).optional().describe("optional grid column (0-based)"),
+        y: z.number().int().min(0).optional().describe("optional grid row (0-based)"),
+      }),
+      async (bridge, { name, count, x, y }) => {
+        if ((x === undefined) !== (y === undefined)) {
+          return "Error: give both x and y for a grid position, or neither to auto-place.";
+        }
+        const position = x !== undefined && y !== undefined ? { x, y } : undefined;
+        const res = await bridge.call<EquipEquipmentResult>("equip_equipment", { name, count, position });
+        const partial = res.placed < res.requested ? ` (requested ${res.requested})` : "";
+        return `Installed ${res.placed}x ${res.name}${partial}.\n${formatGridDetail(res.grid)}`;
+      },
+    ),
+
+    spec(
+      "unequip_equipment",
+      "Remove equipment from your equipped armor's grid and return it to your main inventory (overflow spills safely). Remove by item/equipment name (optional count), by grid coordinates x+y, or pass all=true to strip the grid.",
+      z.object({
+        name: z.string().min(1).optional().describe('equipment name to remove, e.g. "solar-panel-equipment"'),
+        count: z.number().int().min(1).max(50).optional().describe("how many matching items to remove (default 1)"),
+        x: z.number().int().min(0).optional().describe("grid column of a specific module to remove"),
+        y: z.number().int().min(0).optional().describe("grid row of a specific module to remove"),
+        all: z.boolean().optional().describe("true = remove every module from the grid"),
+      }),
+      async (bridge, { name, count, x, y, all }) => {
+        if ((x === undefined) !== (y === undefined)) {
+          return "Error: give both x and y for a grid position, or omit both.";
+        }
+        const position = x !== undefined && y !== undefined ? { x, y } : undefined;
+        const res = await bridge.call<UnequipEquipmentResult>("unequip_equipment", { name, count, position, all });
+        const removed = Object.entries(res.removed ?? {}).map(([n, q]) => `${n} x${q}`).join(", ");
+        return `Removed ${removed || "nothing"} into inventory.\n${formatGridDetail(res.grid)}`;
+      },
+    ),
+
+    spec(
+      "production_stats",
+      'Read the force\'s item and fluid production/consumption statistics on your surface over any production-window timeframe ("5s", "1m", "10m", "1h", "10h", "50h", "250h", "1000h"), with per-minute rates and all-time totals. Pass names (e.g. science packs or fluids) to measure specific items even when they are outside the top-produced list.',
+      z.object({
+        window: z
+          .enum(["5s", "1m", "10m", "1h", "10h", "50h", "250h", "1000h"])
+          .optional()
+          .describe('statistics time window, default "1m"'),
+        names: z
+          .array(z.string().min(1))
+          .max(200)
+          .optional()
+          .describe('specific item or fluid names to measure, e.g. ["automation-science-pack", "logistic-science-pack"]'),
+        kind: z
+          .enum(["both", "item", "fluid"])
+          .optional()
+          .describe('filter by "item", "fluid", or "both" (default "both")'),
+        top: z
+          .number()
+          .int()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe("maximum rows returned, default 20"),
+      }),
+      async (bridge, { window, names, kind, top }) => {
+        const res = await bridge.call<ProductionStatsResult>("production_stats", {
+          window,
+          names,
+          kind,
+          top,
+        });
+        const rows = asArray(res.rows);
+        if (rows.length === 0) {
+          return `No production or consumption recorded on ${res.surface} (window ${res.window}).`;
+        }
+        const lines = [
+          `Production on ${res.surface}, window ${res.window} (per minute; ${res.total_rows} entries, showing ${rows.length}):`,
+        ];
+        for (const r of rows) {
+          lines.push(
+            `${r.name} (${r.kind}): +${num(r.produced_per_min)}/min, -${num(r.consumed_per_min)}/min, ` +
+              `net ${num(r.net_per_min)}/min; all-time +${num(r.produced_all_time)} / -${num(r.consumed_all_time)}`,
+          );
+        }
+        return lines.join("\n");
+      },
+    ),
+
+    spec(
+      "plan_build",
+      "Place entity GHOSTS for construction robots (stationary roboport network or personal roboport) without consuming your inventory or walking. Pass EITHER explicit steps (up to 500) OR a blueprint (label from list_blueprints or exported blueprint_string) plus anchor={x,y} (top-left entity at anchor, same convention as build_blueprint). With force_build=true (default), obstructing trees/rocks are marked for robot deconstruction. Never spawns real entities — construction robots must deliver real items.",
+      z.object({
+        steps: z
+          .array(
+            z.object({
+              item: z.string().min(1).optional().describe('item name, e.g. "transport-belt"'),
+              entity: z.string().min(1).optional().describe("optional entity prototype name when it differs from item"),
+              x: z.number(),
+              y: z.number(),
+              direction: directionField,
+              recipe: z.string().min(1).optional().describe("recipe for crafting machine ghosts"),
+              type: z.enum(["input", "output"]).optional().describe("underground-belt ghost direction type"),
+            }),
+          )
+          .min(1)
+          .max(500)
+          .optional()
+          .describe("explicit ghost placements (max 500)"),
+        label: z.string().min(1).optional().describe("reachable blueprint label from list_blueprints"),
+        book: z.string().min(1).optional().describe("optional blueprint book filter when using label"),
+        player: z.string().min(1).optional().describe("optional player name when searching blueprints"),
+        blueprint_string: z.string().min(10).optional().describe("exported blueprint string (starts with 0eNq...)"),
+        anchor: z.object({ x: z.number(), y: z.number() }).optional().describe("top-left map coordinate for blueprint placement"),
+        direction: z
+          .union([z.literal(0), z.literal(4), z.literal(8), z.literal(12)])
+          .optional()
+          .describe("blueprint rotation: 0=N, 4=E, 8=S, 12=W (default 0)"),
+        force_build: z.boolean().optional().describe("true (default) = mark obstructing trees/rocks for robot deconstruction"),
+      }),
+      async (bridge, args) => {
+        const payload: Record<string, unknown> = { force_build: args.force_build };
+        if (args.steps && args.steps.length > 0) {
+          payload.steps = args.steps.map((s) => ({
+            item: s.item,
+            entity: s.entity,
+            position: { x: s.x, y: s.y },
+            direction: s.direction,
+            recipe: s.recipe,
+            type: s.type,
+          }));
+        } else {
+          payload.label = args.label;
+          payload.book = args.book;
+          payload.player = args.player;
+          payload.blueprint_string = args.blueprint_string;
+          payload.anchor = args.anchor;
+          payload.direction = args.direction;
+        }
+        const res = await bridge.call<PlanBuildResult>("plan_build", payload);
+        const lines = [
+          `Placed ${res.placed}/${res.total} ghost(s)` +
+            (res.obstacles_marked > 0 ? ` (${res.obstacles_marked} obstacle(s) marked for robot deconstruction)` : "") +
+            (res.failed > 0 ? `; ${res.failed} failed` : "") +
+            ".",
+        ];
+        for (const f of asArray(res.failures)) {
+          lines.push(`- step ${f.index}: ${f.reason}`);
+        }
+        const skipped = asArray(res.skipped);
+        if (skipped.length > 0) {
+          lines.push(`Skipped unknown blueprint entities: ${skipped.join(", ")}.`);
+        }
+        return lines.join("\n");
+      },
+    ),
+
+    spec(
+      "plan_upgrade",
+      'Mark existing buildings in an area for construction robots to UPGRADE or DOWNGRADE (e.g. from="transport-belt" to="fast-transport-belt", or downgrade from="fast-transport-belt" to="transport-belt", or change tier/quality on assemblers/inserters/furnaces). Provide either center x+y + radius (max 100) or area left_top/right_bottom (max 200x200).',
+      z.object({
+        from: z.string().min(1).describe('current entity name, e.g. "transport-belt"'),
+        to: z.string().min(1).describe('target entity name (higher or lower tier), e.g. "fast-transport-belt"'),
+        quality: z.string().min(1).optional().describe("optional target quality name"),
+        x: z.number().optional().describe("center x (default: companion position)"),
+        y: z.number().optional().describe("center y (default: companion position)"),
+        radius: z.number().min(1).max(100).optional().describe("square half-width around center, default 30"),
+        area: z
+          .object({
+            left_top: z.object({ x: z.number(), y: z.number() }),
+            right_bottom: z.object({ x: z.number(), y: z.number() }),
+          })
+          .optional()
+          .describe("explicit bounding box instead of center+radius (max 200x200)"),
+      }),
+      async (bridge, { from, to, quality, x, y, radius, area }) => {
+        if ((x === undefined) !== (y === undefined)) {
+          return "Error: give both x and y for center, or use area.";
+        }
+        const center = x !== undefined && y !== undefined ? { x, y } : undefined;
+        const res = await bridge.call<PlanUpgradeResult>("plan_upgrade", {
+          from,
+          to,
+          quality,
+          center,
+          radius,
+          area,
+        });
+        const qNote = res.quality ? ` (${res.quality})` : "";
+        return (
+          `Upgrade/downgrade plan ${res.from} -> ${res.to}${qNote}: ` +
+          `${res.ordered} ordered, ${res.rejected} rejected (${res.matched} matched).`
+        );
+      },
+    ),
+
+    spec(
+      "plan_deconstruct",
+      "Mark entities in an area for construction robots to DECONSTRUCT (removes items into logistic storage rather than companion inventory). CONSENT RULE: only set confirm=true when the player explicitly asked for demolition or clearing. Optionally filter by entity names or set trees_and_rocks_only=true to clear nature.",
+      z.object({
+        confirm: z.boolean().describe("must be true, and only with explicit player consent"),
+        x: z.number().optional().describe("center x (default: companion position)"),
+        y: z.number().optional().describe("center y (default: companion position)"),
+        radius: z.number().min(1).max(100).optional().describe("square half-width around center, default 20"),
+        area: z
+          .object({
+            left_top: z.object({ x: z.number(), y: z.number() }),
+            right_bottom: z.object({ x: z.number(), y: z.number() }),
+          })
+          .optional()
+          .describe("explicit bounding box instead of center+radius (max 200x200)"),
+        names: z.array(z.string().min(1)).max(50).optional().describe("only mark entities with these prototype names"),
+        trees_and_rocks_only: z.boolean().optional().describe("true = only mark trees and minable rocks"),
+      }),
+      async (bridge, { confirm, x, y, radius, area, names, trees_and_rocks_only }) => {
+        if ((x === undefined) !== (y === undefined)) {
+          return "Error: give both x and y for center, or use area.";
+        }
+        const center = x !== undefined && y !== undefined ? { x, y } : undefined;
+        const res = await bridge.call<PlanDeconstructResult>("plan_deconstruct", {
+          confirm,
+          center,
+          radius,
+          area,
+          names,
+          trees_and_rocks_only,
+        });
+        return `Marked ${res.marked} entity(ies) for robot deconstruction (${res.already_marked} already marked, ${res.skipped} skipped).`;
+      },
+    ),
+
+    spec(
+      "cancel_plan",
+      'Cancel pending robot orders in an area: remove entity/tile ghosts, cancel upgrade/downgrade orders, and/or cancel deconstruction marks. Filter by kind ("all", "ghosts", "upgrades", "deconstruction") and optionally by entity names.',
+      z.object({
+        kind: z
+          .enum(["all", "ghosts", "upgrades", "deconstruction"])
+          .optional()
+          .describe('which order types to cancel, default "all"'),
+        x: z.number().optional().describe("center x (default: companion position)"),
+        y: z.number().optional().describe("center y (default: companion position)"),
+        radius: z.number().min(1).max(100).optional().describe("square half-width around center, default 30"),
+        area: z
+          .object({
+            left_top: z.object({ x: z.number(), y: z.number() }),
+            right_bottom: z.object({ x: z.number(), y: z.number() }),
+          })
+          .optional()
+          .describe("explicit bounding box instead of center+radius (max 200x200)"),
+        names: z.array(z.string().min(1)).max(50).optional().describe("only cancel orders matching these entity names"),
+      }),
+      async (bridge, { kind, x, y, radius, area, names }) => {
+        if ((x === undefined) !== (y === undefined)) {
+          return "Error: give both x and y for center, or use area.";
+        }
+        const center = x !== undefined && y !== undefined ? { x, y } : undefined;
+        const res = await bridge.call<CancelPlanResult>("cancel_plan", {
+          kind,
+          center,
+          radius,
+          area,
+          names,
+        });
+        return (
+          `Cancelled orders — ghosts removed: ${res.ghosts_removed}, ` +
+          `upgrades cancelled: ${res.upgrades_cancelled}, ` +
+          `deconstructions cancelled: ${res.deconstructions_cancelled}.`
+        );
+      },
+    ),
+
+    spec(
+      "plan_status",
+      "Inspect pending robot orders (ghosts, upgrades/downgrades, deconstruction marks) in an area plus construction/logistic robot availability across surface logistic networks and the companion's personal roboport.",
+      z.object({
+        x: z.number().optional().describe("center x (default: companion position)"),
+        y: z.number().optional().describe("center y (default: companion position)"),
+        radius: z.number().min(1).max(200).optional().describe("square half-width around center, default 60"),
+        area: z
+          .object({
+            left_top: z.object({ x: z.number(), y: z.number() }),
+            right_bottom: z.object({ x: z.number(), y: z.number() }),
+          })
+          .optional()
+          .describe("explicit bounding box instead of center+radius (max 200x200)"),
+      }),
+      async (bridge, { x, y, radius, area }) => {
+        if ((x === undefined) !== (y === undefined)) {
+          return "Error: give both x and y for center, or use area.";
+        }
+        const center = x !== undefined && y !== undefined ? { x, y } : undefined;
+        const res = await bridge.call<PlanStatusResult>("plan_status", { center, radius, area });
+        const fmtGroups = (groups: PlanStatusResult["ghosts"]) =>
+          asArray(groups).map((g) => `${g.name} x${g.count}`).join(", ");
+        const lines = [
+          `Plan status on ${res.surface} [(${res.area.left_top.x}, ${res.area.left_top.y})..(${res.area.right_bottom.x}, ${res.area.right_bottom.y})]:`,
+          `Ghosts: ${res.ghosts_total}${res.ghosts_total > 0 ? ` (${fmtGroups(res.ghosts)})` : ""}.`,
+          `Upgrades/downgrades: ${res.upgrades_total}${res.upgrades_total > 0 ? ` (${fmtGroups(res.upgrades)})` : ""}.`,
+          `Deconstructions: ${res.deconstructions_total}${res.deconstructions_total > 0 ? ` (${fmtGroups(res.deconstructions)})` : ""}.`,
+          `Roboports in area: ${res.roboports_in_area}.`,
+        ];
+        const nets = asArray(res.networks);
+        if (nets.length === 0) {
+          lines.push("Surface logistic networks: none.");
+        } else {
+          for (const net of nets) {
+            lines.push(
+              `Network #${net.index}: ${net.cells} cell(s), ` +
+                `construction bots ${net.available_construction_robots}/${net.all_construction_robots} free, ` +
+                `logistic bots ${net.available_logistic_robots}/${net.all_logistic_robots} free, ` +
+                `${net.providers} provider(s), ${net.requesters} requester(s).`,
+            );
+          }
+        }
+        if (res.personal_roboport) {
+          const pr = res.personal_roboport;
+          lines.push(
+            `Personal roboport: radius ${pr.construction_radius}, ` +
+              `${pr.stationed_construction_robots} stationed construction bot(s), ` +
+              `dispatching ${pr.allow_dispatching_robots ? "enabled" : "disabled"}.`,
+          );
+        }
+        return lines.join("\n");
       },
     ),
 

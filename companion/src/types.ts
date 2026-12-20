@@ -91,12 +91,8 @@ export interface GetStateResult {
     queue_length: number;
     /** Vehicle name when the companion is at the wheel. */
     vehicle?: string;
-    /** Gun/ammo/armor slots (v3). Lua may omit empty slots or send null. */
-    equipment?: {
-      gun?: string | null;
-      ammo?: Record<string, number> | Record<string, never> | null;
-      armor?: string | null;
-    };
+    /** Gun/ammo/armor slots + optional armor grid summary. Lua may omit empty slots or send null. */
+    equipment?: EquipResult;
   };
   players: Array<{ name: string; position: Position; distance: number }> | Record<string, never>;
   resource_patches: ResourcePatch[] | Record<string, never>;
@@ -215,12 +211,132 @@ export interface BuildableArea {
   trees_in_area: number;
 }
 
+export interface EquipmentGridEntry {
+  name: string;
+  position: Position;
+  energy_kj?: number;
+  max_energy_kj?: number;
+  shield?: number;
+  max_shield?: number;
+}
+
+export interface EquipmentGridSummary {
+  width: number;
+  height: number;
+  counts: Record<string, number> | Record<string, never>;
+  generator_kw: number;
+  solar_kw: number;
+  shield: number;
+  max_shield: number;
+  movement_bonus: number;
+  inventory_bonus: number;
+}
+
+export interface EquipmentGridResult extends EquipmentGridSummary {
+  equipment: EquipmentGridEntry[] | Record<string, never>;
+  battery_kj: number;
+  battery_capacity_kj: number;
+}
+
+export interface EquipEquipmentResult {
+  name: string;
+  placed: number;
+  requested: number;
+  grid: EquipmentGridResult;
+}
+
+export interface UnequipEquipmentResult {
+  removed: Record<string, number> | Record<string, never>;
+  grid: EquipmentGridResult;
+}
+
 /** Result of the `equip` method: the equipment slots after the call. */
 export interface EquipResult {
   gun?: string | null;
-  ammo?: string | null;
+  ammo?: Record<string, number> | Record<string, never> | null;
   armor?: string | null;
-  ammo_count?: number;
+  grid?: EquipmentGridSummary | null;
+}
+
+export interface ProductionStatsRow {
+  name: string;
+  kind: "item" | "fluid";
+  produced_per_min: number;
+  consumed_per_min: number;
+  net_per_min: number;
+  produced_all_time: number;
+  consumed_all_time: number;
+}
+
+export interface ProductionStatsResult {
+  window: string;
+  surface: string;
+  rows: ProductionStatsRow[] | Record<string, never>;
+  total_rows: number;
+}
+
+export interface PlanBuildResult {
+  placed: number;
+  failed: number;
+  total: number;
+  obstacles_marked: number;
+  failures?: Array<{ index: number; reason: string }> | Record<string, never>;
+  skipped?: string[] | Record<string, never>;
+}
+
+export interface PlanUpgradeResult {
+  from: string;
+  to: string;
+  quality?: string | null;
+  matched: number;
+  ordered: number;
+  rejected: number;
+}
+
+export interface PlanDeconstructResult {
+  marked: number;
+  already_marked: number;
+  skipped: number;
+}
+
+export interface CancelPlanResult {
+  ghosts_removed: number;
+  upgrades_cancelled: number;
+  deconstructions_cancelled: number;
+}
+
+export interface PlanCountGroup {
+  name: string;
+  count: number;
+}
+
+export interface LogisticNetworkSummary {
+  index: number;
+  cells: number;
+  available_construction_robots: number;
+  all_construction_robots: number;
+  available_logistic_robots: number;
+  all_logistic_robots: number;
+  providers: number;
+  requesters: number;
+}
+
+export interface PlanStatusResult {
+  surface: string;
+  area: { left_top: Position; right_bottom: Position };
+  ghosts_total: number;
+  ghosts: PlanCountGroup[] | Record<string, never>;
+  upgrades_total: number;
+  upgrades: PlanCountGroup[] | Record<string, never>;
+  deconstructions_total: number;
+  deconstructions: PlanCountGroup[] | Record<string, never>;
+  roboports_in_area: number;
+  networks: LogisticNetworkSummary[] | Record<string, never>;
+  personal_roboport?: {
+    construction_radius: number;
+    stationed_construction_robots: number;
+    allow_dispatching_robots: boolean;
+  } | null;
 }
 
 /** One entity of a decoded blueprint (`import_blueprint`). */

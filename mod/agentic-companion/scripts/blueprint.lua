@@ -70,6 +70,7 @@ local function normalize(holder)
         position = pos,
         direction = e.direction or 0,
         recipe = e.recipe,
+        type = e.type,
       }
     end
   end
@@ -361,6 +362,38 @@ function M.resolve_for_build(params)
     skipped = norm.skipped,
     size = norm.size,
   }
+end
+
+-- Same shape as resolve_for_build, decoded directly from an export string.
+function M.resolve_string_for_build(bp_string)
+  if type(bp_string) ~= "string" or #bp_string < 10 then
+    error("blueprint_string must be a valid Factorio blueprint export string (starts with 0eNq...)")
+  end
+  local inv = game.create_inventory(1)
+  local ok, result = pcall(function()
+    local stack = inv[1]
+    if stack.import_stack(bp_string) == 1 or not stack.valid_for_read then
+      error("that string isn't a valid blueprint export — copy it again from the blueprint's Export button")
+    end
+    if stack.is_blueprint_book then
+      error("that's a blueprint BOOK — open it and pass a single blueprint export string")
+    end
+    if not stack.is_blueprint then
+      error("that string decodes to '" .. (try(function() return stack.name end) or "?")
+        .. "', not a blueprint")
+    end
+    local norm = normalize(stack)
+    return {
+      label = try(function() return stack.label end),
+      entities = norm.list,
+      items_needed = norm.items_needed,
+      skipped = norm.skipped,
+      size = norm.size,
+    }
+  end)
+  pcall(function() inv.destroy() end)
+  if not ok then error(result, 0) end
+  return result
 end
 
 return M

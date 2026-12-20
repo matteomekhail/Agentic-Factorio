@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** Executable manifest shared by runtime validation and conformance tests. */
 export const RPC_METHODS = [
@@ -15,6 +15,15 @@ export const RPC_METHODS = [
   "analyze_factory",
   "start_research",
   "equip",
+  "equipment_grid",
+  "equip_equipment",
+  "unequip_equipment",
+  "production_stats",
+  "plan_build",
+  "plan_upgrade",
+  "plan_deconstruct",
+  "cancel_plan",
+  "plan_status",
   "scan_area",
   "can_place",
   "find_buildable_area",
