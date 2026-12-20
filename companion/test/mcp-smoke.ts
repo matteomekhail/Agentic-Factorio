@@ -82,6 +82,8 @@ async function main(): Promise<void> {
     "production_stats", "equipment_grid", "equip_equipment", "unequip_equipment",
     "plan_build", "plan_upgrade", "plan_deconstruct", "cancel_plan", "plan_status",
     "export_blueprint", "configure_entity",
+    "map_overview", "map_warnings", "alerts", "battle_report",
+    "trace_belt", "measure_belt", "route_belt", "route_pipe", "throw_capsule", "set_status",
     "register_factorio_agent", "coordinate_submit_jobs", "coordinate_claim_job", "coordinate_takeover_job", "lease_companion",
     "reserve_build_area", "wait_for_agent_events", "coordination_status"];
   const missing = expected.filter((n) => !names.includes(n));

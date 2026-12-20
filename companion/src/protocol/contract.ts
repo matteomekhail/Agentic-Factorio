@@ -27,6 +27,14 @@ export const RPC_METHODS = [
   "cancel_plan",
   "plan_status",
   "configure_entity",
+  "map_overview",
+  "map_warnings",
+  "alerts",
+  "battle_report",
+  "trace_belt",
+  "route_belt",
+  "route_pipe",
+  "set_status",
   "scan_area",
   "can_place",
   "find_buildable_area",
@@ -60,6 +68,7 @@ const successEnvelopeSchema = z.object({
   ok: z.literal(true),
   data: z.unknown().optional(),
   chunked: z.literal(false).optional(),
+  alerts: z.string().optional(),
 });
 
 export const chunkedEnvelopeSchema = z.object({

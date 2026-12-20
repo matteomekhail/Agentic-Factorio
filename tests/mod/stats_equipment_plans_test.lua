@@ -612,5 +612,81 @@ do
     "research: cancel_research dequeues queued technology cleanly")
 end
 
+-- ------------------------------------------------------------ router.lua & alerts.lua tests
+
+_G.storage = { vision = { explored = {}, start_granted = {} }, companions = {} }
+_G.game.tick = 100
+_G.prototypes.entity["underground-belt"] = { name = "underground-belt", type = "underground-belt", max_underground_distance = 5 }
+_G.prototypes.entity["pipe"] = { name = "pipe", type = "pipe" }
+_G.prototypes.entity["pipe-to-ground"] = { name = "pipe-to-ground", type = "pipe-to-ground", max_underground_distance = 10 }
+
+package.loaded["scripts.vision"] = {
+  is_known = function() return true end,
+  filter_known = function(list) return list end,
+}
+package.loaded["scripts.tasks"] = {
+  enqueue = function(p) return { task_id = 77, companion = "AI", kind = p.task.type } end,
+}
+
+-- Surface with an impassable vertical wall along x=4 from y=-20..20 so router MUST use undergrounds!
+local route_surface = {
+  name = "nauvis",
+  index = 1,
+  can_place_entity = function(spec)
+    local tx = math.floor(spec.position.x)
+    return tx ~= 4
+  end,
+  count_entities_filtered = function() return 0 end,
+  find_entities_filtered = function() return {} end,
+}
+active_companion = {
+  valid = true,
+  position = { x = 0, y = 0 },
+  surface = route_surface,
+  force = { name = "player", index = 1 },
+}
+
+local router = require("scripts.router")
+
+do
+  local rb = router.route_belt({ from = { x = 1, y = 0 }, to = { x = 7, y = 0 }, mode = "plan" })
+  check(rb.step_count > 0 and rb.underground_pairs == 1 and rb.item_bill["underground-belt"] == 2,
+    "router: route_belt jumps impassable wall with 1 underground-belt pair")
+  local rp = router.route_pipe({ from = { x = 1, y = 0 }, to = { x = 7, y = 0 }, mode = "plan" })
+  check(rp.step_count > 0 and rp.underground_pairs == 1 and rp.item_bill["pipe-to-ground"] == 2,
+    "router: route_pipe jumps impassable wall with 1 pipe-to-ground pair")
+end
+
+-- Ambient alerts delta test
+_G.defines.entity_status = { working = 1, no_power = 2 }
+_G.defines.alert_type = { entity_under_attack = 1 }
+package.loaded["scripts.perceive"] = { power_summary = function() return nil end }
+local current_no_power = 0
+route_surface.find_entities_filtered = function()
+  local out = {}
+  for i = 1, current_no_power do
+    out[i] = { valid = true, type = "assembling-machine", status = 2 }
+  end
+  return out
+end
+local alerts_mod = require("scripts.alerts")
+
+do
+  -- First call sets baseline (silent)
+  check(alerts_mod.line("AI") == nil, "alerts: initial call establishes baseline silently")
+  -- Steady state stays silent
+  _G.game.tick = 200
+  check(alerts_mod.line("AI") == nil, "alerts: steady state remains silent")
+  -- Sudden power outage triggers ALERTS line immediately!
+  current_no_power = 5
+  _G.game.tick = 300
+  local l = alerts_mod.line("AI")
+  check(l ~= nil and l:find("no-power 5 (+5 since last call)", 1, true) ~= nil,
+    "alerts: power outage delta surfaces ALERTS line automatically")
+  -- Next call at same count is silent again
+  _G.game.tick = 400
+  check(alerts_mod.line("AI") == nil, "alerts: returns to silence once steady")
+end
+
 print(failures == 0 and "\nALL TESTS PASSED" or ("\n" .. failures .. " FAILURES"))
 os.exit(failures == 0 and 0 or 1)

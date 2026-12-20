@@ -54,7 +54,13 @@ export function defineTool<S extends z.ZodObject<z.ZodRawShape>>(
             return `Queued in background as task #${result.task_id} for ${result.companion} — the outcome will arrive as an [event].`;
           };
         }
-        return await run(scoped, parsed as z.infer<S>);
+        const output = await run(scoped, parsed as z.infer<S>);
+        const alertLine = typeof bridge.drainAlerts === "function" ? bridge.drainAlerts() : null;
+        if (alertLine) {
+          if (typeof output === "string") return `${output}\n${alertLine}`;
+          return { ...output, text: `${output.text}\n${alertLine}` };
+        }
+        return output;
       } catch (error) {
         return errorResult(error);
       }

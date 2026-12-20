@@ -190,6 +190,11 @@ function M.plan_build(params)
   elseif (type(params.blueprint_string) == "string" and params.blueprint_string ~= "")
     or (type(params.label) == "string" and params.label ~= "")
   then
+    -- Use native build_blueprint when available (preserves 100% of blueprint
+    -- metadata: modules, logistic chest requests, filters, bars, circuit wires).
+    if type(blueprint.build_ghosts_native) == "function" then
+      return blueprint.build_ghosts_native(params, surface, force)
+    end
     local anchor = params.anchor
     if type(anchor) ~= "table" or type(anchor.x) ~= "number" or type(anchor.y) ~= "number" then
       error("blueprint plan_build requires anchor={x,y}")

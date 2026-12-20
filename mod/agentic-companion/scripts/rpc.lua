@@ -4,8 +4,19 @@
 -- CHUNK_SIZE are stored in storage.rpc_outbox and streamed back to the
 -- companion part by part via get_chunk.
 local companion = require("scripts.companion")
+local alerts = require("scripts.alerts")
 
 local M = {}
+
+local NO_ALERTS_METHODS = {
+  ping = true,
+  echo = true,
+  get_chunk = true,
+  get_chat = true,
+  get_events = true,
+  get_task = true,
+  alerts = true,
+}
 
 M.handlers = {}
 
@@ -69,11 +80,18 @@ function M.dispatch(method, params_json)
   end
   -- Which companion this call acts on (default "AI"); handlers and the code
   -- they call read it through companion.context()/get().
+  local who = params.companion or companion.DEFAULT
   companion.set_context(params.companion)
   local ok, result = pcall(handler, params)
+  local alert_line = nil
+  if ok and not NO_ALERTS_METHODS[method] then
+    alert_line = alerts.line(who)
+  end
   companion.set_context(nil)
   if ok then
-    respond({ ok = true, data = result or {} }, method == "get_chunk")
+    local envelope = { ok = true, data = result or {} }
+    if alert_line then envelope.alerts = alert_line end
+    respond(envelope, method == "get_chunk")
   else
     respond({ ok = false, error = tostring(result) })
   end

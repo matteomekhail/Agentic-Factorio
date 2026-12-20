@@ -84,13 +84,27 @@ local function apply_bar(e, params, applied)
   end
 end
 
-local function apply_logistic(e, params, applied)
+local function apply_logistic(e, params, applied, is_character)
+  if params.logistic_requests == nil and params.trash_not_requested == nil
+    and params.personal_logistics_enabled == nil then return end
+  if is_character and params.personal_logistics_enabled ~= nil then
+    pcall(function()
+      e.character_personal_logistic_requests_enabled = params.personal_logistics_enabled == true
+    end)
+    applied[#applied + 1] = "personal_logistics_enabled=" .. tostring(params.personal_logistics_enabled == true)
+  end
   if params.logistic_requests == nil and params.trash_not_requested == nil then return end
+  local member = is_character
+    and defines.logistic_member_index.character_requester
+    or defines.logistic_member_index.logistic_container
   local point
   pcall(function()
-    point = e.get_logistic_point(defines.logistic_member_index.logistic_container)
+    point = e.get_logistic_point(member)
   end)
   if not point or not point.valid then
+    if is_character then
+      error("personal logistics are unavailable on this character — research logistic-robotics first")
+    end
     error(e.name .. " is not a requester or buffer chest with configurable logistic requests")
   end
   if params.trash_not_requested ~= nil then
@@ -217,20 +231,28 @@ end
 
 function M.configure_entity(params)
   local surface, force = surface_and_force()
-  local e = locate_force_entity(params, surface, force)
+  local is_self = params.self == true
+  local e
+  if is_self then
+    e = companion.require_companion()
+  else
+    e = locate_force_entity(params, surface, force)
+  end
   local applied = {}
 
-  apply_bar(e, params, applied)
-  apply_logistic(e, params, applied)
-  apply_splitter(e, params.splitter, applied)
-  apply_inserter(e, params.inserter, applied)
+  if not is_self then apply_bar(e, params, applied) end
+  apply_logistic(e, params, applied, is_self)
+  if not is_self then
+    apply_splitter(e, params.splitter, applied)
+    apply_inserter(e, params.inserter, applied)
+  end
 
   if #applied == 0 then
-    error("configure_entity needs at least one setting: inventory_slots/clear_bar, logistic_requests/trash_not_requested, splitter, or inserter")
+    error("configure_entity needs at least one setting: inventory_slots/clear_bar, logistic_requests/trash_not_requested/personal_logistics_enabled, splitter, or inserter")
   end
 
   return {
-    entity = e.name,
+    entity = is_self and ("companion " .. companion.context()) or e.name,
     type = e.type,
     position = { x = e.position.x, y = e.position.y },
     applied = applied,

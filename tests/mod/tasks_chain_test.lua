@@ -28,9 +28,10 @@ local runner = {
 runner.place, runner.rotate, runner.set_recipe = runner, runner, runner
 runner.insert, runner.extract, runner.deliver = runner, runner, runner
 for _, m in ipairs({ "walk", "follow", "mine", "build", "craft", "transfer", "refuel",
-  "drive", "build_plan", "deconstruct", "fight", "defend", "build_blueprint" }) do
+  "drive", "build_plan", "deconstruct", "fight", "defend", "build_blueprint", "capsule" }) do
   package.loaded["scripts.actions." .. m] = runner
 end
+package.loaded["scripts.belts"] = { measure = runner }
 
 _G.storage = { tasks = { next_id = 1, records = {}, by_companion = {}, failed_chains = {} } }
 _G.game = { tick = 100 }

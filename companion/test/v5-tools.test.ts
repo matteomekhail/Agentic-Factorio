@@ -273,4 +273,82 @@ describe("v5 tools (production_stats, equipment grid, robot plans)", () => {
     expect(String(insp)).toContain("Logistic requests: iron-plate >=100");
     expect(String(insp)).toContain("Trash unrequested: on");
   });
+
+  it("appends ambient ALERTS from bridge.drainAlerts and wires map/routing/combat/status tools", async () => {
+    let pending: string | null = "ALERTS: entity-under-attack 2 (+2 since last call)";
+    const bridge = {
+      call: async (method: string) => {
+        if (method === "map_overview") {
+          return {
+            surface: "nauvis", center: { x: 0, y: 0 }, radius: 320, known_chunks: 25, total_chunks: 400,
+            groups: [{ kind: "iron-ore", count: 400, chunks: 2, center: { x: 40, y: -20 }, at: { x: 38, y: -19 }, area: { x1: 32, y1: -32, x2: 64, y2: 0 }, distance: 44 }],
+          };
+        }
+        if (method === "map_warnings") {
+          return {
+            surface: "nauvis", entities_checked: 50, with_problems: 3,
+            groups: [{ problem: "no_power", count: 3, by_name: { "assembling-machine-2": 3 }, entities: [{ name: "assembling-machine-2", x: 10, y: 10 }] }],
+          };
+        }
+        if (method === "alerts") {
+          return { surface: "nauvis", tick: 1000, groups: [{ type: "turret_out_of_ammo", count: 1, alerts: [{ name: "gun-turret", x: 20, y: -5, tick: 999 }] }] };
+        }
+        if (method === "battle_report") {
+          return {
+            surface: "nauvis", tick: 1000,
+            damaged: [{ name: "stone-wall", x: 12, y: 14, hp: 200, max_hp: 350, pct: 57 }],
+            turrets_no_ammo: [{ name: "gun-turret", x: 20, y: -5 }],
+            enemy_clusters: [{ count: 5, center: { x: 100, y: 100 }, top_names: ["3x biter-spawner", "2x medium-worm-turret"], nearest: { name: "gun-turret", distance: 60 } }],
+            recent: [{ id: 1, tick: 990, kind: "combat", text: "Base under attack" }],
+          };
+        }
+        if (method === "trace_belt") {
+          return {
+            tiles: 12, belt_name: "transport-belt", start: { x: 0.5, y: 0.5 }, finish: { x: 11.5, y: 0.5 },
+            legs: [{ from: { x: 0.5, y: 0.5 }, to: { x: 11.5, y: 0.5 }, direction: "east", tiles: 12 }],
+            left: { items: { "iron-plate": 20 }, count: 20, fill_pct: 42 },
+            right: { items: {}, count: 0, fill_pct: 0 },
+          };
+        }
+        if (method === "route_belt" || method === "route_pipe") {
+          return {
+            kind: method === "route_belt" ? "belt" : "pipe",
+            item: method === "route_belt" ? "transport-belt" : "pipe",
+            from: { x: 0.5, y: 0.5 }, to: { x: 8.5, y: 0.5 },
+            steps: [{ item: "transport-belt", position: { x: 0.5, y: 0.5 }, direction: 4 }],
+            step_count: 6, underground_pairs: 1,
+            item_bill: { "transport-belt": 4, "underground-belt": 2 },
+            expansions: 35, mode: "plan",
+          };
+        }
+        if (method === "set_status") return { status: "defending north wall" };
+        throw new Error(`unexpected ${method}`);
+      },
+      enqueueAndWait: async (task: { type: string }) => `ran ${task.type}`,
+      scoped: () => bridge,
+      drainAlerts: () => {
+        const out = pending;
+        pending = null;
+        return out;
+      },
+    } as unknown as Bridge;
+
+    const ov = String(await findTool("map_overview").execute(bridge, {}));
+    expect(ov).toContain("iron-ore: 400");
+    expect(ov).toContain("ALERTS: entity-under-attack 2 (+2 since last call)");
+
+    // Second call has no new alerts (steady state is silent).
+    const mw = String(await findTool("map_warnings").execute(bridge, {}));
+    expect(mw).toContain("no_power: 3");
+    expect(mw).not.toContain("ALERTS:");
+
+    expect(String(await findTool("alerts").execute(bridge, {}))).toContain("turret_out_of_ammo: 1");
+    expect(String(await findTool("battle_report").execute(bridge, {}))).toContain("stone-wall@(12,14) 57%");
+    expect(String(await findTool("trace_belt").execute(bridge, { x: 0.5, y: 0.5 }))).toContain("Left lane: 20 items (42%)");
+    expect(String(await findTool("route_belt").execute(bridge, { from: { x: 0, y: 0 }, to: { x: 8, y: 0 } }))).toContain("1 underground pair(s)");
+    expect(String(await findTool("route_pipe").execute(bridge, { from: { x: 0, y: 0 }, to: { x: 8, y: 0 } }))).toContain("1 underground pair(s)");
+    expect(String(await findTool("measure_belt").execute(bridge, { x: 0.5, y: 0.5, seconds: 5 }))).toBe("ran measure_belt");
+    expect(String(await findTool("throw_capsule").execute(bridge, { item: "grenade", x: 10, y: 10 }))).toBe("ran throw_capsule");
+    expect(String(await findTool("set_status").execute(bridge, { text: "defending north wall" }))).toBe("Status set: defending north wall");
+  });
 });

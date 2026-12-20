@@ -28,7 +28,19 @@ local PROBLEM_STATUSES = {
   fluid_ingredient_shortage = true,
   low_input_fluid = true,
   networks_disconnected = true,
+  waiting_for_space_in_destination = true,
 }
+
+M.PROBLEM_STATUSES = PROBLEM_STATUSES
+M.WORKING = { working = true, normal = true }
+
+function M.status_names()
+  local map = {}
+  for name, value in pairs(defines.entity_status or {}) do
+    map[value] = name
+  end
+  return map
+end
 
 local function round_half(v)
   return math.floor(v * 2 + 0.5) / 2

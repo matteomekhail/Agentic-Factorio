@@ -474,4 +474,96 @@ function M.export(params)
   return result
 end
 
+-- Stamp a reachable blueprint (by label/book/player) or export string using
+-- Factorio's native LuaItemCommon/LuaRecord.build_blueprint so ghosts keep 100%
+-- of blueprint metadata (module requests, logistic chest requests, chest bars,
+-- splitter/inserter filters, circuit wires, train stops). Anchors top-left of
+-- the blueprint bounding box at `anchor`.
+function M.build_ghosts_native(params, surface, force)
+  local anchor = params.anchor
+  if type(anchor) ~= "table" or type(anchor.x) ~= "number" or type(anchor.y) ~= "number" then
+    error("blueprint plan_build requires anchor={x,y}")
+  end
+  local bp_dir = math.floor(tonumber(params.direction) or 0) % 16
+  if bp_dir ~= 0 and bp_dir ~= 4 and bp_dir ~= 8 and bp_dir ~= 12 then
+    error("blueprint direction must be 0 (N), 4 (E), 8 (S), or 12 (W)")
+  end
+  local mode = (params.force_build ~= false)
+    and defines.build_mode.forced
+    or defines.build_mode.normal
+
+  local function stamp_holder(holder)
+    local ents = holder.get_blueprint_entities()
+    if not ents or #ents == 0 then
+      error("the blueprint is empty — no entities to build")
+    end
+    local min_x, min_y, max_x, max_y = math.huge, math.huge, -math.huge, -math.huge
+    for _, e in ipairs(ents) do
+      if e.position then
+        min_x = math.min(min_x, e.position.x)
+        min_y = math.min(min_y, e.position.y)
+        max_x = math.max(max_x, e.position.x)
+        max_y = math.max(max_y, e.position.y)
+      end
+    end
+    local w = max_x - min_x
+    local h = max_y - min_y
+    local rot_w, rot_h = w, h
+    if bp_dir == 4 or bp_dir == 12 then rot_w, rot_h = h, w end
+    local center = {
+      x = anchor.x + rot_w / 2,
+      y = anchor.y + rot_h / 2,
+    }
+    local ghosts = holder.build_blueprint({
+      surface = surface,
+      force = force,
+      position = center,
+      direction = bp_dir,
+      build_mode = mode,
+      skip_fog_of_war = false,
+      raise_built = true,
+    }) or {}
+    local placed = 0
+    for _, g in ipairs(ghosts) do
+      if g and g.valid then placed = placed + 1 end
+    end
+    return {
+      placed = placed,
+      failed = math.max(0, #ents - placed),
+      total = #ents,
+      obstacles_marked = 0,
+    }
+  end
+
+  if type(params.blueprint_string) == "string" and params.blueprint_string ~= "" then
+    if #params.blueprint_string < 10 then
+      error("blueprint_string must be a valid Factorio blueprint export string (starts with 0eNq...)")
+    end
+    local inv = game.create_inventory(1)
+    local ok, res = pcall(function()
+      local stack = inv[1]
+      if stack.import_stack(params.blueprint_string) == 1 or not stack.valid_for_read then
+        error("that string isn't a valid blueprint export — copy it again from the blueprint's Export button")
+      end
+      if stack.is_blueprint_book then
+        error("that's a blueprint BOOK — open it and pass a single blueprint export string")
+      end
+      if not stack.is_blueprint then
+        error("that string does not decode to a blueprint")
+      end
+      return stamp_holder(stack)
+    end)
+    pcall(function() inv.destroy() end)
+    if not ok then error(res, 0) end
+    return res
+  end
+
+  local chosen = choose_holder({
+    label = params.label,
+    book = params.book,
+    player = params.player,
+  })
+  return stamp_holder(chosen.holder)
+end
+
 return M

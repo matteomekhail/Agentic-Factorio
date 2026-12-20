@@ -200,6 +200,100 @@ export interface CancelResearchResult {
   queue: string[] | Record<string, never>;
 }
 
+export interface MapOverviewResult {
+  surface: string;
+  center: Position;
+  radius: number;
+  known_chunks: number;
+  total_chunks: number;
+  groups:
+    | Array<{
+        kind: string;
+        count: number;
+        chunks: number;
+        center: Position;
+        at: Position;
+        area: { x1: number; y1: number; x2: number; y2: number };
+        distance: number;
+      }>
+    | Record<string, never>;
+}
+
+export interface MapWarningsResult {
+  surface: string;
+  entities_checked: number;
+  with_problems: number;
+  groups:
+    | Array<{
+        problem: string;
+        count: number;
+        idle?: boolean;
+        more?: number;
+        by_name: Record<string, number>;
+        entities: Array<{ name: string; x: number; y: number }>;
+      }>
+    | Record<string, never>;
+}
+
+export interface AlertsResult {
+  surface: string;
+  tick: number;
+  note?: string;
+  groups:
+    | Array<{
+        type: string;
+        count: number;
+        alerts: Array<{ name: string; x?: number; y?: number; tick: number }>;
+      }>
+    | Record<string, never>;
+}
+
+export interface BattleReportResult {
+  surface: string;
+  tick: number;
+  damaged?: Array<{ name: string; x: number; y: number; hp: number; max_hp: number; pct: number }> | Record<string, never>;
+  turrets_no_ammo?: Array<{ name: string; x: number; y: number }> | Record<string, never>;
+  enemy_clusters?:
+    | Array<{
+        count: number;
+        center: Position;
+        top_names: string[] | Record<string, never>;
+        nearest?: { name: string; distance: number } | null;
+      }>
+    | Record<string, never>;
+  recent?: Array<{ id: number; tick: number; kind: string; text: string }> | Record<string, never>;
+}
+
+export interface TraceBeltResult {
+  tiles: number;
+  belt_name: string;
+  start: Position;
+  finish: Position;
+  legs: Array<{ from: Position; to: Position; direction: string; tiles: number }> | Record<string, never>;
+  left: { items: Record<string, number> | Record<string, never>; count: number; fill_pct: number };
+  right: { items: Record<string, number> | Record<string, never>; count: number; fill_pct: number };
+  unpaired_undergrounds?:
+    | Array<{ name: string; kind: string; position: Position; direction: string }>
+    | Record<string, never>;
+}
+
+export interface RouteResult {
+  kind: "belt" | "pipe";
+  item: string;
+  underground_item?: string | null;
+  from: Position;
+  to: Position;
+  steps:
+    | Array<{ item: string; position: Position; direction: number; type?: "input" | "output" | null }>
+    | Record<string, never>;
+  step_count: number;
+  underground_pairs: number;
+  item_bill: Record<string, number> | Record<string, never>;
+  expansions: number;
+  mode: "plan" | "ghost" | "build";
+  execution?: PlanBuildResult | { task_id: number; companion: string } | null;
+}
+
 export interface StartResearchResult {
   queued: boolean;
   technology: string;
@@ -480,7 +574,11 @@ export type Task =
       area?: { center: Position; radius: number };
     }
   // Anchored area combat; flee_below = health fraction to retreat at.
-  | { type: "fight"; target?: Position; radius?: number; flee_below?: number };
+  | { type: "fight"; target?: Position; radius?: number; flee_below?: number }
+  // Throw combat/utility capsule or eat fish (use-on-self).
+  | { type: "throw_capsule"; item: string; target?: Position; count?: number }
+  // Multi-tick belt throughput measurement on a single tile.
+  | { type: "measure_belt"; target: Position; seconds?: number };
 
 export type TaskStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 

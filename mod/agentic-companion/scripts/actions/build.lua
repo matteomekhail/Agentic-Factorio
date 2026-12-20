@@ -84,6 +84,33 @@ function M.place.tick(task)
     return { status = "failed", detail = "I no longer have any " .. task.item .. " in my inventory" }
   end
 
+  -- Building over a matching player-force ghost should succeed just like a
+  -- human hand-placing on top of a blueprint ghost.
+  local matching_ghost = nil
+  for _, g in ipairs(c.surface.find_entities_filtered({
+    position = task.position,
+    radius = 0.5,
+    type = "entity-ghost",
+    force = c.force,
+  })) do
+    if g.valid and g.ghost_name == task._entity_name then
+      matching_ghost = g
+      break
+    end
+  end
+  if matching_ghost then
+    local _, revived = matching_ghost.revive({ raise_revive = true })
+    if revived then
+      c.remove_item({ name = task.item, count = 1 })
+      return {
+        status = "done",
+        detail = string.format("placed %s at (%.1f, %.1f)%s",
+          task.item, revived.position.x, revived.position.y,
+          task.direction ~= 0 and (" facing " .. dir_name(task.direction)) or ""),
+      }
+    end
+  end
+
   local can_place = c.surface.can_place_entity({
     name = task._entity_name,
     position = task.position,

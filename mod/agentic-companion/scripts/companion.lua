@@ -4,6 +4,7 @@
 -- per lane before each tick. Existing single-companion code keeps calling
 -- get()/require_companion() unchanged.
 local starter = require("scripts.starter")
+local vision = require("scripts.vision")
 
 local M = {}
 
@@ -91,6 +92,17 @@ function M.require_companion(name)
       .. (who ~= M.DEFAULT and ' with {"name":"' .. who .. '"}' or "") .. " first")
   end
   return ent
+end
+
+-- All live companion character entities (used by vision updates and follow cams).
+function M.entities()
+  local out = {}
+  for _, rec in pairs(records()) do
+    if rec.entity and rec.entity.valid then
+      out[#out + 1] = rec.entity
+    end
+  end
+  return out
 end
 
 local function count_companions()
@@ -213,7 +225,19 @@ function M.spawn(params)
     player = game.connected_players[1]
   end
   if player then
-    surface, anchor, force = player.surface, player.position, player.force
+    force = player.force
+    -- Never spawn at a Remote View camera (it may be hovering over a biter nest):
+    -- prefer the player's physical character, else fall back to force spawn.
+    local ch = nil
+    pcall(function()
+      if player.character and player.character.valid then ch = player.character end
+    end)
+    if ch then
+      surface, anchor = ch.surface, ch.position
+    else
+      surface = player.surface
+      anchor = force.get_spawn_position(surface)
+    end
   else
     -- No one online (headless/CI): spawn at the force spawn point.
     force = game.forces.player
@@ -238,6 +262,8 @@ function M.spawn(params)
   rec.unit_number = ent.unit_number
   ent.color = color_for(name)
   apply_speed_to(ent)
+  pcall(vision.grant_start_area, surface, force, force.get_spawn_position(surface))
+  pcall(vision.mark, ent)
   if name == M.DEFAULT then
     -- force: the body is brand new, so its inventory can't have the books yet
     pcall(starter.ensure, rec, ent, true)

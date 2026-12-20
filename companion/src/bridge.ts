@@ -22,7 +22,16 @@ export interface EnqueueOptions {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Bridge {
+  private pendingAlerts: string[] = [];
+
   constructor(private readonly rcon: RconClient) {}
+
+  drainAlerts(): string | null {
+    if (this.pendingAlerts.length === 0) return null;
+    const unique = [...new Set(this.pendingAlerts)];
+    this.pendingAlerts = [];
+    return unique.join("\n");
+  }
 
   async call<T>(method: RpcMethod, params?: unknown): Promise<T> {
     const started = performance.now();
@@ -72,6 +81,9 @@ export class Bridge {
     if (!envelope.ok) {
       throw new ModError(envelope.error ?? "unknown mod error");
     }
+    if ("alerts" in envelope && typeof envelope.alerts === "string" && envelope.alerts.length > 0) {
+      this.pendingAlerts.push(envelope.alerts);
+    }
     return envelope.data as T;
   }
 
@@ -83,6 +95,7 @@ export class Bridge {
     const child = Object.create(parent) as Bridge;
     child.call = <T>(method: RpcMethod, params?: unknown): Promise<T> =>
       parent.call<T>(method, { ...((params as Record<string, unknown>) ?? {}), companion });
+    child.drainAlerts = () => parent.drainAlerts();
     return child;
   }
 

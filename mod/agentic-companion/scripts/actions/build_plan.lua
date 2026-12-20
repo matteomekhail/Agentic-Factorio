@@ -301,25 +301,45 @@ function M.tick(task)
     return advance(task, false, "no entity called '" .. step.entity .. "'")
   end
 
-  local can_place = c.surface.can_place_entity({
-    name = entity_name,
+  -- Hand-building over a matching player-force ghost revives it with our real
+  -- item (preserving any blueprint recipe/filters), matching human placement.
+  local built = nil
+  for _, g in ipairs(c.surface.find_entities_filtered({
     position = step.position,
-    direction = step.direction,
+    radius = 0.5,
+    type = "entity-ghost",
     force = c.force,
-    build_check_type = defines.build_check_type.manual,
-  })
-  if not can_place then
-    return advance(task, false, string.format("can't place %s at (%.1f, %.1f) — %s",
-      step.item, step.position.x, step.position.y, blocked_reason(c, step.position)))
+  })) do
+    if g.valid and g.ghost_name == entity_name then
+      local _, revived = g.revive({ raise_revive = true })
+      if revived then
+        built = revived
+        break
+      end
+    end
   end
 
-  local built = c.surface.create_entity({
-    name = entity_name,
-    position = step.position,
-    direction = step.direction,
-    force = c.force,
-    raise_built = true,
-  })
+  if not built then
+    local can_place = c.surface.can_place_entity({
+      name = entity_name,
+      position = step.position,
+      direction = step.direction,
+      force = c.force,
+      build_check_type = defines.build_check_type.manual,
+    })
+    if not can_place then
+      return advance(task, false, string.format("can't place %s at (%.1f, %.1f) — %s",
+        step.item, step.position.x, step.position.y, blocked_reason(c, step.position)))
+    end
+
+    built = c.surface.create_entity({
+      name = entity_name,
+      position = step.position,
+      direction = step.direction,
+      force = c.force,
+      raise_built = true,
+    })
+  end
   if not built then
     return advance(task, false, string.format(
       "placing %s at (%.1f, %.1f) failed unexpectedly — try a slightly different spot",

@@ -41,7 +41,16 @@ end
 -- Nearest operable entity around a target position (for insert/extract/
 -- rotate/set_recipe). Skips the companion itself and things those actions
 -- never apply to.
-local SKIP_TYPES = { character = true, resource = true, tree = true, ["item-entity"] = true }
+-- Skip non-operable entities and ghosts (so insert/extract/rotate/set_recipe
+-- never target an entity-ghost instead of a real building).
+local SKIP_TYPES = {
+  character = true,
+  resource = true,
+  tree = true,
+  ["item-entity"] = true,
+  ["entity-ghost"] = true,
+  ["tile-ghost"] = true,
+}
 
 function M.find_entity_near(c, pos, radius)
   local candidates = c.surface.find_entities_filtered({ position = pos, radius = radius or 1.5 })

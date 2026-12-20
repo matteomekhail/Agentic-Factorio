@@ -424,6 +424,21 @@ creates `entity-ghost` entities (never calls `revive()`, never mints items), and
 - `cancel_research` — `{ technology }` → `{ cancelled, dropped?, queue }`. Removes a queued (not-yet-started) technology while guarding active research progress.
 - `inspect` also surfaces `inventories.modules`, `inventory_slots_limit`, `logistic_requests`, `splitter`, `inserter`, and `rocket_parts`/`rocket_silo_status` when present.
 
+### Ambient alerts, fog of war, map/combat awareness, routing & spectating
+
+- **Ambient `ALERTS:` envelope field:** `rpc.lua` attaches an optional `alerts` string to successful RPC responses whenever Factorio's native alert panel or force-wide machine warning counts change since that companion's last call (silent at steady state). `Bridge.drainAlerts()` appends it automatically to MCP tool results. Tunable via `/alerts-threshold`.
+- **Fog of war (`scripts/vision.lua`):** tracks per-force explored chunks around companion characters alongside native charted chunks (granting a 200-tile freeplay start area).
+- `map_overview` — `{ center?: {x,y}, radius?: 320 }` → chunk-resolution resource, water, nature and enemy-base groups on charted ground.
+- `map_warnings` — `{}` → force-wide machine warnings on charted ground, grouped by problem.
+- `alerts` — `{}` → live Factorio alert panel (via connected player) with positions.
+- `battle_report` — `{ recent_s?: 60 }` → damaged entities, empty turrets, enemy clusters on charted ground, and recent combat events.
+- `trace_belt` — `{ position: {x,y} }` → upstream/downstream belt legs, per-lane contents/fill%, and unpaired underground warnings.
+- `route_belt` / `route_pipe` — `{ from: {x,y}, to: {x,y}, item?, allow_underground?: true, clear_obstacles?: true, mode?: "plan"|"ghost"|"build" }` → weighted A* route with underground hops and optional ghost/build execution.
+- `measure_belt` (task) — `{ type: "measure_belt", target: {x,y}, seconds?: 5 }` → multi-tick per-lane items/min throughput vs capacity.
+- `throw_capsule` (task) — `{ type: "throw_capsule", item, target?: {x,y}, count?: 1 }` → throws combat/utility capsules (grenades, poison/slowdown/defender capsules, cliff explosives) or consumes fish for healing.
+- `fight` (task) — supports tank/car vehicle combat, kiting against melee enemies, and safe retreat to spawn/character (never a Remote View camera).
+- `set_status` — `{ text? }` → sets status line shown under `/follow-cam` / `/follow-cams` spectator windows (`/follow`, `/follow-cam`, `/follow-cams`, `/unfollow`).
+
 ## Conventions
 
 - Positions are map coordinates (tiles), y grows southward. Directions are 16-way (0=N, 4=E, 8=S, 12=W).

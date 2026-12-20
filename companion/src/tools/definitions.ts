@@ -3,8 +3,10 @@
 // as "Error: ..." strings too, so the model can react instead of crashing.
 import { z } from "zod";
 import {
+  type AlertsResult,
   type AnalyzeFactoryResult,
   asArray,
+  type BattleReportResult,
   type BuildableArea,
   type CancelPlanResult,
   type CancelResearchResult,
@@ -20,16 +22,20 @@ import {
   type ImportedBlueprint,
   type InspectResult,
   type ListTechnologiesResult,
+  type MapOverviewResult,
+  type MapWarningsResult,
   type PlanBuildResult,
   type PlanDeconstructResult,
   type PlanStatusResult,
   type PlanUpgradeResult,
   type ProductionStatsResult,
   type PrototypeInfo,
+  type RouteResult,
   type ScanAreaResult,
   type SpawnResult,
   type StartResearchResult,
   type Task,
+  type TraceBeltResult,
   type UnequipEquipmentResult,
 } from "../types.js";
 import { captureView } from "../vision.js";
@@ -1694,10 +1700,11 @@ export function toolSpecs(): ToolSpec[] {
 
     spec(
       "configure_entity",
-      'Configure an existing player-force building in place (works from map/remote view): set chest/wagon red-bar slot limits (inventory_slots or clear_bar), set requester/buffer chest logistic_requests & trash_not_requested, set splitter priorities/filters, or set inserter filters/filter_mode/stack_size.',
+      'Configure an existing player-force building in place OR the companion\'s own personal logistics (pass self=true): set chest/wagon red-bar slot limits (inventory_slots or clear_bar), set requester/buffer chest or personal logistic_requests & trash_not_requested & personal_logistics_enabled, set splitter priorities/filters, or set inserter filters/filter_mode/stack_size.',
       z.object({
-        x: z.number().optional().describe("entity map x"),
-        y: z.number().optional().describe("entity map y"),
+        self: z.boolean().optional().describe("true = configure the companion character's own personal logistic requests"),
+        x: z.number().optional().describe("entity map x (omit when self=true)"),
+        y: z.number().optional().describe("entity map y (omit when self=true)"),
         unit_number: z.number().int().optional().describe("optional unit_number instead of x+y"),
         inventory_slots: z.number().int().min(0).optional().describe("usable container slots (0 = fully barred, N = first N slots open)"),
         clear_bar: z.boolean().optional().describe("true = remove the red inventory bar limit"),
@@ -1712,8 +1719,9 @@ export function toolSpecs(): ToolSpec[] {
           )
           .max(50)
           .optional()
-          .describe("requester/buffer chest logistic requests (replaces section 1; pass [] to clear)"),
-        trash_not_requested: z.boolean().optional().describe("requester chest: auto-trash unrequested items"),
+          .describe("requester/buffer chest or personal logistic requests (replaces section 1; pass [] to clear)"),
+        trash_not_requested: z.boolean().optional().describe("auto-trash unrequested items"),
+        personal_logistics_enabled: z.boolean().optional().describe("when self=true: enable/disable personal logistic requests"),
         splitter: z
           .object({
             input_priority: z.enum(["left", "right", "none"]).optional(),
@@ -1734,22 +1742,269 @@ export function toolSpecs(): ToolSpec[] {
           .describe("inserter item filters, whitelist/blacklist mode, and stack size override"),
       }),
       async (bridge, args) => {
-        if (args.unit_number === undefined && (args.x === undefined || args.y === undefined)) {
-          return "Error: provide x and y (or unit_number) of the entity to configure.";
+        if (!args.self && args.unit_number === undefined && (args.x === undefined || args.y === undefined)) {
+          return "Error: provide x and y (or unit_number) of the entity to configure, or pass self=true for personal logistics.";
         }
         const position = args.x !== undefined && args.y !== undefined ? { x: args.x, y: args.y } : undefined;
         const res = await bridge.call<ConfigureEntityResult>("configure_entity", {
+          self: args.self,
           position,
           unit_number: args.unit_number,
           inventory_slots: args.inventory_slots,
           clear_bar: args.clear_bar,
           logistic_requests: args.logistic_requests,
           trash_not_requested: args.trash_not_requested,
+          personal_logistics_enabled: args.personal_logistics_enabled,
           splitter: args.splitter,
           inserter: args.inserter,
         });
         const applied = asArray(res.applied).join("; ");
         return `Configured ${res.entity} at (${res.position.x}, ${res.position.y}): ${applied}.`;
+      },
+    ),
+
+    spec(
+      "map_overview",
+      "Chunk-resolution overview of all charted/explored ground (up to 640-tile radius): ore patches, water bodies, trees, rocks, and enemy bases with centers, exact sample coordinates, bounding boxes, and distances. Use this like pressing M in Factorio to scout and plan expansions.",
+      z.object({
+        x: z.number().optional().describe("center x (default: companion position)"),
+        y: z.number().optional().describe("center y (default: companion position)"),
+        radius: z.number().min(32).max(640).optional().describe("radius in tiles, default 320, max 640"),
+      }),
+      async (bridge, { x, y, radius }) => {
+        if ((x === undefined) !== (y === undefined)) {
+          return "Error: give both x and y for center, or omit both.";
+        }
+        const center = x !== undefined && y !== undefined ? { x, y } : undefined;
+        const res = await bridge.call<MapOverviewResult>("map_overview", { center, radius });
+        const groups = asArray(res.groups);
+        const lines = [
+          `Map overview on ${res.surface} around (${res.center.x}, ${res.center.y}) r=${res.radius}: ` +
+            `${res.known_chunks}/${res.total_chunks} chunks charted.`,
+        ];
+        if (groups.length === 0) {
+          lines.push("No features on charted ground in range.");
+        } else {
+          for (const g of groups) {
+            lines.push(
+              `- ${g.kind}: ${num(g.count)} across ${g.chunks} chunk(s), sample (${g.at.x}, ${g.at.y}), ` +
+                `${g.distance} tiles away`,
+            );
+          }
+        }
+        return lines.join("\n");
+      },
+    ),
+
+    spec(
+      "map_warnings",
+      "Force-wide punch list of every machine warning on charted ground (no power, low power, no fuel, missing ingredients, output full, depleted drills, etc.), grouped by problem with nearest sample coordinates.",
+      z.object({}),
+      async (bridge) => {
+        const res = await bridge.call<MapWarningsResult>("map_warnings", {});
+        const groups = asArray(res.groups);
+        const lines = [
+          `Map warnings on ${res.surface}: ${res.with_problems} machine(s) with problems out of ${res.entities_checked} checked.`,
+        ];
+        for (const g of groups) {
+          const tag = g.idle ? " [idle]" : "";
+          const byName = Object.entries(g.by_name ?? {}).map(([n, q]) => `${q}x ${n}`).join(", ");
+          const samples = asArray(g.entities).slice(0, 6).map((e) => `${e.name}@(${e.x},${e.y})`).join(", ");
+          lines.push(`- ${g.problem}${tag}: ${g.count} (${byName}) — e.g. ${samples}${g.more ? ` (+${g.more} more)` : ""}`);
+        }
+        return lines.join("\n");
+      },
+    ),
+
+    spec(
+      "alerts",
+      "Read Factorio's live alert panel (entity under attack, destroyed, turret out of ammo, missing construction material, train no path, etc.) with coordinates. Note: ambient ALERTS deltas also ride automatically on every tool result when counts change.",
+      z.object({}),
+      async (bridge) => {
+        const res = await bridge.call<AlertsResult>("alerts", {});
+        if (res.note) return res.note;
+        const groups = asArray(res.groups);
+        if (groups.length === 0) return `No active alerts on ${res.surface} (tick ${res.tick}).`;
+        const lines = [`Active alerts on ${res.surface} (tick ${res.tick}):`];
+        for (const g of groups) {
+          const samples = asArray(g.alerts).slice(0, 8)
+            .map((a) => `${a.name}${a.x !== undefined ? `@(${a.x},${a.y})` : ""}`)
+            .join(", ");
+          lines.push(`- ${g.type}: ${g.count} (${samples})`);
+        }
+        return lines.join("\n");
+      },
+    ),
+
+    spec(
+      "battle_report",
+      "Force-wide battlefield snapshot: damaged buildings (lowest HP% first), turrets out of ammo, enemy clusters on charted ground with distance to our nearest entity, and recent combat events. Works both headless and with connected players.",
+      z.object({
+        recent_s: z.number().min(5).max(600).optional().describe("include combat events from the last N seconds (default 60)"),
+      }),
+      async (bridge, { recent_s }) => {
+        const res = await bridge.call<BattleReportResult>("battle_report", { recent_s });
+        const lines = [`Battle report on ${res.surface} (tick ${res.tick}):`];
+        const damaged = asArray(res.damaged);
+        lines.push(
+          damaged.length === 0
+            ? "Damaged entities: none."
+            : `Damaged (${damaged.length}): ${damaged.slice(0, 12).map((d) => `${d.name}@(${d.x},${d.y}) ${d.pct}%`).join(", ")}.`,
+        );
+        const dry = asArray(res.turrets_no_ammo);
+        if (dry.length > 0) {
+          lines.push(`Turrets out of ammo (${dry.length}): ${dry.slice(0, 12).map((t) => `${t.name}@(${t.x},${t.y})`).join(", ")}.`);
+        }
+        const clusters = asArray(res.enemy_clusters);
+        if (clusters.length === 0) {
+          lines.push("Enemy clusters on charted ground: none.");
+        } else {
+          lines.push("Enemy clusters:");
+          for (const cl of clusters) {
+            const near = cl.nearest ? `, ${cl.nearest.distance} tiles from ${cl.nearest.name}` : "";
+            lines.push(`- (${cl.center.x}, ${cl.center.y}): ${asArray(cl.top_names).join(", ")}${near}`);
+          }
+        }
+        const recent = asArray(res.recent);
+        if (recent.length > 0) {
+          lines.push("Recent events:");
+          for (const ev of recent) lines.push(`- [tick ${ev.tick}] ${ev.text}`);
+        }
+        return lines.join("\n");
+      },
+    ),
+
+    spec(
+      "trace_belt",
+      "Trace a belt line upstream and downstream from a tile: legs (runs by direction), start/end coordinates, left/right lane contents and fill %, and any unpaired underground belts.",
+      z.object({ x: z.number(), y: z.number() }),
+      async (bridge, { x, y }) => {
+        const res = await bridge.call<TraceBeltResult>("trace_belt", { position: { x, y } });
+        const fmtLane = (l: TraceBeltResult["left"]) => {
+          const items = Object.entries(l.items ?? {}).map(([n, q]) => `${n} x${q}`).join(", ");
+          return `${l.count} items (${l.fill_pct}%)${items ? `: ${items}` : ""}`;
+        };
+        const legs = asArray(res.legs)
+          .map((l) => `${l.direction} x${l.tiles} (${l.from.x},${l.from.y})->(${l.to.x},${l.to.y})`)
+          .join(" ; ");
+        const lines = [
+          `Belt trace (${res.belt_name}, ${res.tiles} tiles): (${res.start.x}, ${res.start.y}) -> (${res.finish.x}, ${res.finish.y}).`,
+          `Left lane: ${fmtLane(res.left)}. Right lane: ${fmtLane(res.right)}.`,
+          `Legs: ${legs}.`,
+        ];
+        const unpaired = asArray(res.unpaired_undergrounds);
+        if (unpaired.length > 0) {
+          lines.push(
+            `WARNING unpaired undergrounds: ${unpaired.map((u) => `${u.name} (${u.kind}) at (${u.position.x}, ${u.position.y}) facing ${u.direction}`).join(", ")}.`,
+          );
+        }
+        return lines.join("\n");
+      },
+    ),
+
+    spec(
+      "measure_belt",
+      "Watch a single belt tile for N seconds (default 5s) and measure actual throughput in items/min per lane against capacity, reporting whether the belt is flowing, backed up, stalled, or empty.",
+      z.object({
+        x: z.number(),
+        y: z.number(),
+        seconds: z.number().min(1).max(30).optional().describe("measurement window in seconds (default 5, max 30)"),
+      }),
+      async (bridge, { x, y, seconds }) =>
+        bridge.enqueueAndWait(
+          { type: "measure_belt", target: { x, y }, seconds },
+          { timeoutMs: ((seconds ?? 5) + 20) * 1000 },
+        ),
+    ),
+
+    spec(
+      "route_belt",
+      'Plan (or immediately ghost/build) a collision-free belt route between two tiles using weighted A* with automatic underground belt hops over obstacles. mode="plan" returns the coordinates & bill; mode="ghost" stamps ghosts for construction robots; mode="build" queues a build_plan job on the companion (up to 100 steps).',
+      z.object({
+        from: z.object({ x: z.number(), y: z.number() }),
+        to: z.object({ x: z.number(), y: z.number() }),
+        item: z.string().min(1).optional().describe('belt item name, default "transport-belt"'),
+        allow_underground: z.boolean().optional().describe("allow underground-belt hops over obstacles (default true)"),
+        clear_obstacles: z.boolean().optional().describe("allow routing through trees/rocks (default true)"),
+        mode: z.enum(["plan", "ghost", "build"]).optional().describe('default "plan"'),
+      }),
+      async (bridge, args) => {
+        const res = await bridge.call<RouteResult>("route_belt", args);
+        const bill = Object.entries(res.item_bill ?? {}).map(([n, q]) => `${n} x${q}`).join(", ");
+        const lines = [
+          `Belt route (${res.item}) from (${res.from.x}, ${res.from.y}) to (${res.to.x}, ${res.to.y}): ` +
+            `${res.step_count} steps, ${res.underground_pairs} underground pair(s); bill: ${bill}.`,
+        ];
+        if (res.mode === "ghost" && res.execution && "placed" in res.execution) {
+          lines.push(`Stamped ${res.execution.placed}/${res.execution.total} ghost(s) (${res.execution.obstacles_marked} obstacle(s) marked).`);
+        } else if (res.mode === "build" && res.execution && "task_id" in res.execution) {
+          lines.push(`Queued build_plan task #${res.execution.task_id} on ${res.execution.companion}.`);
+        } else {
+          lines.push(`Steps: ${JSON.stringify(asArray(res.steps))}`);
+        }
+        return lines.join("\n");
+      },
+    ),
+
+    spec(
+      "route_pipe",
+      'Plan (or immediately ghost/build) a collision-free pipe route between two tiles using weighted A* with automatic pipe-to-ground hops over obstacles. mode="plan" returns coordinates & bill; mode="ghost" stamps ghosts for robots; mode="build" queues a build_plan job.',
+      z.object({
+        from: z.object({ x: z.number(), y: z.number() }),
+        to: z.object({ x: z.number(), y: z.number() }),
+        item: z.string().min(1).optional().describe('pipe item name, default "pipe"'),
+        allow_underground: z.boolean().optional().describe("allow pipe-to-ground hops (default true)"),
+        clear_obstacles: z.boolean().optional().describe("allow routing through trees/rocks (default true)"),
+        mode: z.enum(["plan", "ghost", "build"]).optional().describe('default "plan"'),
+      }),
+      async (bridge, args) => {
+        const res = await bridge.call<RouteResult>("route_pipe", args);
+        const bill = Object.entries(res.item_bill ?? {}).map(([n, q]) => `${n} x${q}`).join(", ");
+        const lines = [
+          `Pipe route (${res.item}) from (${res.from.x}, ${res.from.y}) to (${res.to.x}, ${res.to.y}): ` +
+            `${res.step_count} steps, ${res.underground_pairs} underground pair(s); bill: ${bill}.`,
+        ];
+        if (res.mode === "ghost" && res.execution && "placed" in res.execution) {
+          lines.push(`Stamped ${res.execution.placed}/${res.execution.total} ghost(s) (${res.execution.obstacles_marked} obstacle(s) marked).`);
+        } else if (res.mode === "build" && res.execution && "task_id" in res.execution) {
+          lines.push(`Queued build_plan task #${res.execution.task_id} on ${res.execution.companion}.`);
+        } else {
+          lines.push(`Steps: ${JSON.stringify(asArray(res.steps))}`);
+        }
+        return lines.join("\n");
+      },
+    ),
+
+    spec(
+      "throw_capsule",
+      'Throw a combat or utility capsule from your main inventory at a target (e.g. "grenade", "cluster-grenade", "poison-capsule", "slowdown-capsule", "defender-capsule", "distractor-capsule", "destroyer-capsule", "cliff-explosives"), or eat "raw-fish" to heal (target optional for use-on-self items). Approaches within throw range and consumes real items.',
+      z.object({
+        item: z.string().min(1).describe('capsule item name, e.g. "grenade", "poison-capsule", "defender-capsule", "cliff-explosives", "raw-fish"'),
+        x: z.number().optional().describe("target x (required for thrown capsules)"),
+        y: z.number().optional().describe("target y (required for thrown capsules)"),
+        count: z.number().int().min(1).max(20).optional().describe("number to throw/use (default 1)"),
+      }),
+      async (bridge, { item, x, y, count }) => {
+        if ((x === undefined) !== (y === undefined)) {
+          return "Error: give both x and y for target, or omit both for use-on-self capsules.";
+        }
+        const target = x !== undefined && y !== undefined ? { x, y } : undefined;
+        return bridge.enqueueAndWait(
+          { type: "throw_capsule", item, target, count },
+          { timeoutMs: 120_000 },
+        );
+      },
+    ),
+
+    spec(
+      "set_status",
+      "Set a short status line (max 120 chars) displayed under this companion's in-game /follow-cam window for human spectators (omit text or pass empty string to clear).",
+      z.object({
+        text: z.string().max(120).optional().describe("short human-readable status, e.g. \"expanding iron smelting\""),
+      }),
+      async (bridge, { text }) => {
+        const res = await bridge.call<{ status?: string; cleared?: boolean }>("set_status", { text });
+        return res.cleared ? "Status cleared." : `Status set: ${res.status}`;
       },
     ),
 
