@@ -521,5 +521,96 @@ do
     "plans: cancel_plan kind=all clears remaining ghosts and deconstructions")
 end
 
+-- ------------------------------------------------------------ configure.lua & research.lua tests
+
+_G.defines.inventory.chest = 10
+_G.defines.inventory.cargo_wagon = 11
+_G.defines.logistic_member_index = { logistic_container = 20 }
+
+local configure = require("scripts.configure")
+local research = require("scripts.research")
+
+do
+  local bar_val = nil
+  local chest_inv = setmetatable({
+    supports_bar = function() return true end,
+    set_bar = function(v) bar_val = v end,
+    get_bar = function() return bar_val or 49 end,
+  }, { __len = function() return 48 end })
+  local slots = {}
+  local section
+  section = {
+    valid = true,
+    filters_count = 0,
+    clear_slot = function(i) slots[i] = nil end,
+    set_slot = function(i, f) slots[i] = f; section.filters_count = math.max(section.filters_count, i) end,
+  }
+  local lpoint = {
+    valid = true,
+    trash_not_requested = false,
+    get_section = function(idx) return idx == 1 and section or nil end,
+  }
+  local chest = add_ent({
+    name = "requester-chest", type = "logistic-container", position = { x = 50, y = 50 }, force = mock_force,
+    get_inventory = function(id) return id == 10 and chest_inv or nil end,
+    get_logistic_point = function() return lpoint end,
+  })
+  local splitter = add_ent({
+    name = "splitter", type = "splitter", position = { x = 55, y = 50 }, force = mock_force,
+    splitter_input_priority = "none", splitter_output_priority = "none", splitter_filter = nil,
+  })
+  local ins_filters = {}
+  local inserter = add_ent({
+    name = "inserter", type = "inserter", position = { x = 60, y = 50 }, force = mock_force,
+    filter_slot_count = 5, use_filters = false, inserter_filter_mode = "whitelist", inserter_stack_size_override = 0,
+    set_filter = function(i, v) ins_filters[i] = v end,
+  })
+
+  local rc = configure.configure_entity({
+    position = { x = 50, y = 50 },
+    inventory_slots = 3,
+    logistic_requests = { { name = "iron-plate", min = 200, max = 400 } },
+    trash_not_requested = true,
+  })
+  check(bar_val == 4 and slots[1].value.name == "iron-plate" and slots[1].min == 200 and slots[1].max == 400 and lpoint.trash_not_requested,
+    "configure: sets chest slot limit (1-based bar=slots+1), logistic requests, and trash_not_requested")
+  check(#rc.applied == 3, "configure: reports all 3 chest updates")
+
+  configure.configure_entity({ position = { x = 50, y = 50 }, clear_bar = true })
+  check(bar_val == nil, "configure: clear_bar removes inventory slot limit")
+
+  configure.configure_entity({
+    position = { x = 55, y = 50 },
+    splitter = { input_priority = "left", output_priority = "right", filter = "iron-plate" },
+  })
+  check(splitter.splitter_input_priority == "left" and splitter.splitter_output_priority == "right" and splitter.splitter_filter == "iron-plate",
+    "configure: sets splitter priorities and filter")
+
+  configure.configure_entity({
+    position = { x = 60, y = 50 },
+    inserter = { filters = { "iron-plate" }, filter_mode = "blacklist", stack_size = 2 },
+  })
+  check(inserter.use_filters and ins_filters[1] == "iron-plate" and inserter.inserter_filter_mode == "blacklist" and inserter.inserter_stack_size_override == 2,
+    "configure: sets inserter filters, mode, and stack size override")
+
+  -- Research list + cancel_research
+  local tech_auto = { name = "automation", researched = false, enabled = true, prerequisites = {}, research_unit_count = 10, research_unit_ingredients = { { name = "automation-science-pack", amount = 1 } }, research_unit_energy = 600, order = "a", prototype = {} }
+  local tech_logi = { name = "logistics", researched = false, enabled = true, prerequisites = {}, research_unit_count = 20, research_unit_ingredients = { { name = "automation-science-pack", amount = 1 } }, research_unit_energy = 900, order = "b", prototype = {} }
+  local tech_steel = { name = "steel-processing", researched = false, enabled = true, prerequisites = {}, research_unit_count = 50, research_unit_ingredients = { { name = "automation-science-pack", amount = 1 } }, research_unit_energy = 300, order = "c", prototype = {} }
+  mock_force.technologies = { automation = tech_auto, logistics = tech_logi, ["steel-processing"] = tech_steel }
+  mock_force.current_research = tech_auto
+  mock_force.research_progress = 0.42
+  mock_force.research_queue = { tech_auto, tech_logi }
+
+  local lt = research.list_technologies({ status = "available" })
+  check(lt.current == "automation" and lt.progress == 42 and #lt.queue == 2 and #lt.techs == 1 and lt.techs[1].name == "steel-processing",
+    "research: list_technologies reports queue, active progress, and available techs")
+  check_err(function() research.cancel_research({ technology = "automation" }) end, "in progress",
+    "research: cancel_research refuses in-progress head")
+  local cr = research.cancel_research({ technology = "logistics" })
+  check(cr.cancelled == "logistics" and #cr.queue == 1 and cr.queue[1] == "automation",
+    "research: cancel_research dequeues queued technology cleanly")
+end
+
 print(failures == 0 and "\nALL TESTS PASSED" or ("\n" .. failures .. " FAILURES"))
 os.exit(failures == 0 and 0 or 1)

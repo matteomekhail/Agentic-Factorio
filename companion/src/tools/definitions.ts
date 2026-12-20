@@ -7,15 +7,19 @@ import {
   asArray,
   type BuildableArea,
   type CancelPlanResult,
+  type CancelResearchResult,
   type CanPlaceResult,
+  type ConfigureEntityResult,
   type DescribePrototypesResult,
   type EquipEquipmentResult,
   type EquipmentGridResult,
   type EquipmentGridSummary,
   type EquipResult,
+  type ExportBlueprintResult,
   type GetStateResult,
   type ImportedBlueprint,
   type InspectResult,
+  type ListTechnologiesResult,
   type PlanBuildResult,
   type PlanDeconstructResult,
   type PlanStatusResult,
@@ -280,6 +284,36 @@ function formatInspect(e: InspectResult): string {
           : `${invName} inventory: ${items.map(([n, q]) => `${n} x${q}`).join(", ")}.`,
       );
     }
+  }
+  if (e.inventory_slots_limit !== undefined) {
+    parts.push(`Slot limit: ${e.inventory_slots_limit}/${e.inventory_slots_total ?? "?"} slots.`);
+  }
+  const reqs = asArray(e.logistic_requests);
+  if (reqs.length > 0) {
+    parts.push(
+      `Logistic requests: ${reqs.map((r) => `${r.name} >=${r.min}${r.max !== undefined ? `..${r.max}` : ""}`).join(", ")}.`,
+    );
+  }
+  if (e.trash_not_requested) parts.push("Trash unrequested: on.");
+  if (e.splitter) {
+    const spBits: string[] = [];
+    if (e.splitter.input_priority) spBits.push(`in=${e.splitter.input_priority}`);
+    if (e.splitter.output_priority) spBits.push(`out=${e.splitter.output_priority}`);
+    if (e.splitter.filter) spBits.push(`filter=${e.splitter.filter}`);
+    if (spBits.length > 0) parts.push(`Splitter: ${spBits.join(", ")}.`);
+  }
+  if (e.inserter) {
+    const insBits: string[] = [];
+    const filters = asArray(e.inserter.filters);
+    if (filters.length > 0) {
+      insBits.push(`${e.inserter.filter_mode ?? "whitelist"} [${filters.join(", ")}]`);
+    }
+    if (e.inserter.stack_size) insBits.push(`stack_size=${e.inserter.stack_size}`);
+    if (insBits.length > 0) parts.push(`Inserter: ${insBits.join(", ")}.`);
+  }
+  if (e.rocket_parts !== undefined) {
+    const st = e.rocket_silo_status ? ` (${e.rocket_silo_status.replace(/_/g, " ")})` : "";
+    parts.push(`Rocket parts: ${e.rocket_parts}${st}.`);
   }
   return parts.join(" ");
 }
@@ -1613,6 +1647,161 @@ export function toolSpecs(): ToolSpec[] {
         }>("set_train_schedule", { train_id, stops });
         const fuel = res.fueled ? "" : " WARNING: no fuel in its locomotives — load some or it won't move.";
         return `Train #${res.train_id} set to automatic with ${res.stops} stop(s).${fuel}`;
+      },
+    ),
+
+    spec(
+      "export_blueprint",
+      "Capture your force's existing buildings in a map area as a Factorio blueprint export string (0eNq...), including recipes, modules and station names. Pair with plan_build {blueprint_string, anchor} to stamp copies of a verified subfactory for construction robots.",
+      z.object({
+        x: z.number().optional().describe("center x (when using center+radius)"),
+        y: z.number().optional().describe("center y (when using center+radius)"),
+        radius: z.number().min(1).max(100).optional().describe("half-width around center, default 16"),
+        area: z
+          .object({
+            left_top: z.object({ x: z.number(), y: z.number() }),
+            right_bottom: z.object({ x: z.number(), y: z.number() }),
+          })
+          .optional()
+          .describe("explicit bounding box instead of center+radius (max 200x200)"),
+        label: z.string().min(1).max(80).optional().describe("optional blueprint label"),
+        include_modules: z.boolean().optional().describe("include installed modules (default true)"),
+        include_station_names: z.boolean().optional().describe("include train stop names (default true)"),
+      }),
+      async (bridge, { x, y, radius, area, label, include_modules, include_station_names }) => {
+        if ((x === undefined) !== (y === undefined)) {
+          return "Error: give both x and y for center, or use area.";
+        }
+        const center = x !== undefined && y !== undefined ? { x, y } : undefined;
+        const res = await bridge.call<ExportBlueprintResult>("export_blueprint", {
+          center,
+          radius,
+          area,
+          label,
+          include_modules,
+          include_station_names,
+        });
+        const counts = Object.entries(res.entity_counts ?? {})
+          .map(([n, q]) => `${n} x${q}`)
+          .join(", ");
+        return [
+          `Exported blueprint${res.label ? ` "${res.label}"` : ""}: ${res.total_entities} entities (${res.size.w}x${res.size.h}).`,
+          `Contents: ${counts}.`,
+          `String: ${res.string}`,
+        ].join("\n");
+      },
+    ),
+
+    spec(
+      "configure_entity",
+      'Configure an existing player-force building in place (works from map/remote view): set chest/wagon red-bar slot limits (inventory_slots or clear_bar), set requester/buffer chest logistic_requests & trash_not_requested, set splitter priorities/filters, or set inserter filters/filter_mode/stack_size.',
+      z.object({
+        x: z.number().optional().describe("entity map x"),
+        y: z.number().optional().describe("entity map y"),
+        unit_number: z.number().int().optional().describe("optional unit_number instead of x+y"),
+        inventory_slots: z.number().int().min(0).optional().describe("usable container slots (0 = fully barred, N = first N slots open)"),
+        clear_bar: z.boolean().optional().describe("true = remove the red inventory bar limit"),
+        logistic_requests: z
+          .array(
+            z.object({
+              name: z.string().min(1),
+              min: z.number().int().min(0),
+              max: z.number().int().min(0).optional(),
+              quality: z.string().min(1).optional(),
+            }),
+          )
+          .max(50)
+          .optional()
+          .describe("requester/buffer chest logistic requests (replaces section 1; pass [] to clear)"),
+        trash_not_requested: z.boolean().optional().describe("requester chest: auto-trash unrequested items"),
+        splitter: z
+          .object({
+            input_priority: z.enum(["left", "right", "none"]).optional(),
+            output_priority: z.enum(["left", "right", "none"]).optional(),
+            filter: z.string().min(1).optional(),
+            clear_filter: z.boolean().optional(),
+          })
+          .optional()
+          .describe("splitter input/output priority and item filter"),
+        inserter: z
+          .object({
+            filters: z.array(z.string().min(1)).max(5).optional(),
+            clear_filters: z.boolean().optional(),
+            filter_mode: z.enum(["whitelist", "blacklist"]).optional(),
+            stack_size: z.number().int().min(0).optional().describe("0 = reset to default"),
+          })
+          .optional()
+          .describe("inserter item filters, whitelist/blacklist mode, and stack size override"),
+      }),
+      async (bridge, args) => {
+        if (args.unit_number === undefined && (args.x === undefined || args.y === undefined)) {
+          return "Error: provide x and y (or unit_number) of the entity to configure.";
+        }
+        const position = args.x !== undefined && args.y !== undefined ? { x: args.x, y: args.y } : undefined;
+        const res = await bridge.call<ConfigureEntityResult>("configure_entity", {
+          position,
+          unit_number: args.unit_number,
+          inventory_slots: args.inventory_slots,
+          clear_bar: args.clear_bar,
+          logistic_requests: args.logistic_requests,
+          trash_not_requested: args.trash_not_requested,
+          splitter: args.splitter,
+          inserter: args.inserter,
+        });
+        const applied = asArray(res.applied).join("; ");
+        return `Configured ${res.entity} at (${res.position.x}, ${res.position.y}): ${applied}.`;
+      },
+    ),
+
+    spec(
+      "list_technologies",
+      'Inspect the force\'s technology tree and live research queue: status ("available", "researched", "in-progress", "queued", "trigger", "locked", or "all"), optional substring search, prerequisites, science pack bill, and research time. Use the returned internal names with start_research or cancel_research.',
+      z.object({
+        status: z
+          .enum(["available", "researched", "in-progress", "queued", "trigger", "locked", "all"])
+          .optional()
+          .describe('filter by status, default "available"'),
+        search: z.string().min(1).optional().describe("optional case-insensitive substring filter on technology name"),
+      }),
+      async (bridge, { status, search }) => {
+        const res = await bridge.call<ListTechnologiesResult>("list_technologies", { status, search });
+        const queue = asArray(res.queue);
+        const techs = asArray(res.techs);
+        const lines = [
+          `Research: ${res.current ? `${res.current} (${res.progress}%)` : "idle"}; ` +
+            `queue: ${queue.length > 0 ? queue.join(" -> ") : "empty"}.`,
+          `Counts: available ${res.counts.available ?? 0}, queued ${res.counts.queued ?? 0}, ` +
+            `in-progress ${res.counts["in-progress"] ?? 0}, researched ${res.counts.researched ?? 0}, ` +
+            `trigger ${res.counts.trigger ?? 0}, locked ${res.counts.locked ?? 0}.`,
+        ];
+        if (techs.length === 0) {
+          lines.push(`No technologies matching status="${res.filter}"${res.search ? ` search="${res.search}"` : ""}.`);
+        } else {
+          for (const t of techs.slice(0, 60)) {
+            const bill = Object.entries(t.bill ?? {}).map(([n, q]) => `${n} x${q}`).join(", ");
+            const miss = asArray(t.missing);
+            const missStr = miss.length > 0 ? ` | missing: ${miss.join(", ")}` : "";
+            lines.push(`- ${t.name} [${t.status}]${bill ? ` (${bill}, ${t.unit_time_s}s/unit)` : ""}${missStr}`);
+          }
+          if (techs.length > 60) lines.push(`... and ${techs.length - 60} more (narrow with search).`);
+        }
+        return lines.join("\n");
+      },
+    ),
+
+    spec(
+      "cancel_research",
+      "Remove a QUEUED, not-yet-started technology from the research queue (refuses the currently active research so progress is never discarded). Returns the updated research queue.",
+      z.object({ technology: z.string().min(1).describe('queued technology name, e.g. "lubricant"') }),
+      async (bridge, { technology }) => {
+        const res = await bridge.call<CancelResearchResult>("cancel_research", { technology });
+        const dropped = asArray(res.dropped);
+        const queue = asArray(res.queue);
+        return (
+          `Cancelled queued research: ${res.cancelled}` +
+          (dropped.length > 0 ? ` (dependent techs also dropped: ${dropped.join(", ")})` : "") +
+          `. Queue: ${queue.length > 0 ? queue.join(" -> ") : "empty"}.`
+        );
       },
     ),
 

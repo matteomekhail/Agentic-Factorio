@@ -145,6 +145,59 @@ export interface InspectResult {
   fluids?: Record<string, number> | Record<string, never>;
   /** Set when the entity has a fluid system but it's completely dry. */
   no_fluids?: boolean;
+  inventory_slots_limit?: number;
+  inventory_slots_total?: number;
+  logistic_requests?: Array<{ name: string; min: number; max?: number }> | Record<string, never>;
+  trash_not_requested?: boolean;
+  splitter?: { input_priority?: string; output_priority?: string; filter?: string };
+  inserter?: { filters?: string[] | Record<string, never>; filter_mode?: string; stack_size?: number };
+  rocket_parts?: number;
+  rocket_silo_status?: string;
+}
+
+export interface ExportBlueprintResult {
+  string: string;
+  label?: string;
+  entity_counts: Record<string, number> | Record<string, never>;
+  total_entities: number;
+  size: { w: number; h: number };
+  area: { left_top: Position; right_bottom: Position };
+}
+
+export interface ConfigureEntityResult {
+  entity: string;
+  type: string;
+  position: Position;
+  applied: string[] | Record<string, never>;
+}
+
+export interface TechnologyEntry {
+  name: string;
+  label: string;
+  status: string;
+  order: string;
+  level: number;
+  infinite: boolean;
+  prereqs: string[] | Record<string, never>;
+  missing: string[] | Record<string, never>;
+  bill: Record<string, number> | Record<string, never>;
+  unit_time_s: number;
+}
+
+export interface ListTechnologiesResult {
+  filter: string;
+  search?: string | null;
+  current?: string | null;
+  progress: number;
+  queue: string[] | Record<string, never>;
+  counts: Record<string, number>;
+  techs: TechnologyEntry[] | Record<string, never>;
+}
+
+export interface CancelResearchResult {
+  cancelled: string;
+  dropped?: string[] | Record<string, never>;
+  queue: string[] | Record<string, never>;
 }
 
 export interface StartResearchResult {

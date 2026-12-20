@@ -187,4 +187,90 @@ describe("v5 tools (production_stats, equipment grid, robot plans)", () => {
       "cancel_plan",
     ]);
   });
+
+  it("wires export_blueprint, configure_entity, list_technologies, cancel_research and inspect readback", async () => {
+    const bridge = mockBridge((method) => {
+      if (method === "export_blueprint") {
+        return {
+          string: "0eNqTestExportString",
+          label: "Smelter Block",
+          entity_counts: { "stone-furnace": 4 },
+          total_entities: 4,
+          size: { w: 8, h: 4 },
+          area: { left_top: { x: 0, y: 0 }, right_bottom: { x: 8, y: 4 } },
+        };
+      }
+      if (method === "configure_entity") {
+        return {
+          entity: "requester-chest",
+          type: "logistic-container",
+          position: { x: 5.5, y: 5.5 },
+          applied: ["inventory limited to 2/48 slot(s)", "set 1 logistic request(s)"],
+        };
+      }
+      if (method === "list_technologies") {
+        return {
+          filter: "available",
+          current: "automation",
+          progress: 50,
+          queue: ["automation", "logistics"],
+          counts: { available: 2, queued: 1, "in-progress": 1, researched: 5, trigger: 0, locked: 10 },
+          techs: [
+            {
+              name: "steel-processing",
+              label: "Steel processing",
+              status: "available",
+              order: "a",
+              level: 1,
+              infinite: false,
+              prereqs: [],
+              missing: [],
+              bill: { "automation-science-pack": 50 },
+              unit_time_s: 5,
+            },
+          ],
+        };
+      }
+      if (method === "cancel_research") {
+        return { cancelled: "logistics", queue: ["automation"] };
+      }
+      if (method === "inspect") {
+        return {
+          name: "requester-chest",
+          type: "logistic-container",
+          position: { x: 5.5, y: 5.5 },
+          inventory_slots_limit: 2,
+          inventory_slots_total: 48,
+          logistic_requests: [{ name: "iron-plate", min: 100 }],
+          trash_not_requested: true,
+        };
+      }
+      throw new Error(`unexpected ${method}`);
+    });
+
+    const exp = await findTool("export_blueprint").execute(bridge, { x: 4, y: 2, radius: 4, label: "Smelter Block" });
+    expect(String(exp)).toContain('Exported blueprint "Smelter Block": 4 entities');
+    expect(String(exp)).toContain("0eNqTestExportString");
+
+    const cfg = await findTool("configure_entity").execute(bridge, {
+      x: 5.5,
+      y: 5.5,
+      inventory_slots: 2,
+      logistic_requests: [{ name: "iron-plate", min: 100 }],
+    });
+    expect(String(cfg)).toContain("Configured requester-chest");
+    expect(String(cfg)).toContain("set 1 logistic request(s)");
+
+    const techs = await findTool("list_technologies").execute(bridge, { status: "available" });
+    expect(String(techs)).toContain("Research: automation (50%)");
+    expect(String(techs)).toContain("steel-processing [available]");
+
+    const cancel = await findTool("cancel_research").execute(bridge, { technology: "logistics" });
+    expect(String(cancel)).toContain("Cancelled queued research: logistics");
+
+    const insp = await findTool("inspect_entity").execute(bridge, { x: 5.5, y: 5.5 });
+    expect(String(insp)).toContain("Slot limit: 2/48 slots");
+    expect(String(insp)).toContain("Logistic requests: iron-plate >=100");
+    expect(String(insp)).toContain("Trash unrequested: on");
+  });
 });

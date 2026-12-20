@@ -396,4 +396,82 @@ function M.resolve_string_for_build(bp_string)
   return result
 end
 
+local EXPORT_MAX_SIDE = 200
+
+-- Capture player-force buildings in an area as a Factorio blueprint export
+-- string (0eNq...) so agents can replicate working subfactories via plan_build.
+function M.export(params)
+  local c = companion.get()
+  local surface, force
+  if c then
+    surface, force = c.surface, c.force
+  else
+    local player = game.connected_players[1]
+    if not player then
+      error("no companion and no connected players — call spawn_companion first")
+    end
+    surface, force = player.surface, player.force
+  end
+
+  local x1, y1, x2, y2
+  if type(params.area) == "table" and type(params.area.left_top) == "table" and type(params.area.right_bottom) == "table" then
+    x1, y1 = tonumber(params.area.left_top.x), tonumber(params.area.left_top.y)
+    x2, y2 = tonumber(params.area.right_bottom.x), tonumber(params.area.right_bottom.y)
+  elseif type(params.center) == "table" and tonumber(params.center.x) and tonumber(params.center.y) then
+    local r = tonumber(params.radius) or 16
+    if r < 1 or r > EXPORT_MAX_SIDE / 2 then
+      error("radius must be between 1 and " .. (EXPORT_MAX_SIDE / 2))
+    end
+    x1, y1 = params.center.x - r, params.center.y - r
+    x2, y2 = params.center.x + r, params.center.y + r
+  end
+  if not (x1 and y1 and x2 and y2) then
+    error("export_blueprint needs area={left_top={x,y}, right_bottom={x,y}} or center={x,y} + radius")
+  end
+  if x1 > x2 then x1, x2 = x2, x1 end
+  if y1 > y2 then y1, y2 = y2, y1 end
+  if (x2 - x1) > EXPORT_MAX_SIDE or (y2 - y1) > EXPORT_MAX_SIDE then
+    error("export area is limited to " .. EXPORT_MAX_SIDE .. "x" .. EXPORT_MAX_SIDE .. " tiles")
+  end
+
+  local inv = game.create_inventory(1)
+  local ok, result = pcall(function()
+    local stack = inv[1]
+    stack.set_stack({ name = "blueprint" })
+    stack.create_blueprint({
+      surface = surface,
+      force = force,
+      area = { { x1, y1 }, { x2, y2 } },
+      always_include_tiles = false,
+      include_entities = true,
+      include_modules = params.include_modules ~= false,
+      include_station_names = params.include_station_names ~= false,
+      include_trains = false,
+      include_fuel = false,
+    })
+    if (try(function() return stack.get_blueprint_entity_count() end) or 0) == 0 then
+      error(string.format("no buildings of your force in (%.0f, %.0f)-(%.0f, %.0f)", x1, y1, x2, y2))
+    end
+    if type(params.label) == "string" and params.label ~= "" then
+      stack.label = params.label
+    end
+    local norm = normalize(stack)
+    local counts = {}
+    for _, e in ipairs(norm.list) do
+      counts[e.name] = (counts[e.name] or 0) + 1
+    end
+    return {
+      string = stack.export_stack(),
+      label = try(function() return stack.label end),
+      entity_counts = counts,
+      total_entities = #norm.list,
+      size = norm.size,
+      area = { left_top = { x = x1, y = y1 }, right_bottom = { x = x2, y = y2 } },
+    }
+  end)
+  pcall(function() inv.destroy() end)
+  if not ok then error(result, 0) end
+  return result
+end
+
 return M

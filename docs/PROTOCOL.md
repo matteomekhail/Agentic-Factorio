@@ -416,6 +416,14 @@ creates `entity-ghost` entities (never calls `revive()`, never mints items), and
 - `cancel_plan` — `{ kind?: "all"|"ghosts"|"upgrades"|"deconstruction", center?: {x,y}, radius?: 30, area?: {left_top, right_bottom}, names? }` → `{ ghosts_removed, upgrades_cancelled, deconstructions_cancelled }`.
 - `plan_status` — `{ center?: {x,y}, radius?: 60, area?: {left_top, right_bottom} }` → `{ surface, area, ghosts_total, ghosts, upgrades_total, upgrades, deconstructions_total, deconstructions, roboports_in_area, networks, personal_roboport? }`.
 
+### Blueprint export, entity configuration & research queue
+
+- `export_blueprint` — `{ center?: {x,y}, radius?: 16, area?: {left_top, right_bottom}, label?, include_modules?: true, include_station_names?: true }` → `{ string, label?, entity_counts, total_entities, size, area }`. Captures existing player-force buildings as a standard `0eNq...` blueprint string.
+- `configure_entity` — `{ position?: {x,y}, unit_number?, inventory_slots?, clear_bar?, logistic_requests?: [{name, min, max?, quality?}], trash_not_requested?, splitter?: {input_priority?, output_priority?, filter?, clear_filter?}, inserter?: {filters?, clear_filters?, filter_mode?, stack_size?} }` → `{ entity, type, position, applied }`.
+- `list_technologies` — `{ status?: "available"|"researched"|"in-progress"|"queued"|"trigger"|"locked"|"all", search? }` → `{ filter, search?, current?, progress, queue, counts, techs }`.
+- `cancel_research` — `{ technology }` → `{ cancelled, dropped?, queue }`. Removes a queued (not-yet-started) technology while guarding active research progress.
+- `inspect` also surfaces `inventories.modules`, `inventory_slots_limit`, `logistic_requests`, `splitter`, `inserter`, and `rocket_parts`/`rocket_silo_status` when present.
+
 ## Conventions
 
 - Positions are map coordinates (tiles), y grows southward. Directions are 16-way (0=N, 4=E, 8=S, 12=W).
