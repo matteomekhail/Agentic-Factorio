@@ -659,9 +659,16 @@ end
 
 -- Ambient alerts delta test
 _G.defines.entity_status = { working = 1, no_power = 2 }
-_G.defines.alert_type = { entity_under_attack = 1 }
+_G.defines.alert_type = { entity_under_attack = 1, no_material_for_construction = 2, not_enough_construction_robots = 3 }
 package.loaded["scripts.perceive"] = { power_summary = function() return nil end }
 local current_no_power = 0
+local mock_alerts = {}
+_G.game.connected_players = {
+  {
+    force = active_companion.force,
+    get_alerts = function() return { [1] = mock_alerts } end,
+  },
+}
 route_surface.find_entities_filtered = function()
   local out = {}
   for i = 1, current_no_power do
@@ -674,17 +681,28 @@ local alerts_mod = require("scripts.alerts")
 do
   -- First call sets baseline (silent)
   check(alerts_mod.line("AI") == nil, "alerts: initial call establishes baseline silently")
-  -- Steady state stays silent
+  -- Oscillating robot-queue alerts must NOT trigger ambient ALERTS noise
+  mock_alerts = { [2] = { {}, {}, {} }, [3] = { {}, {} } }
   _G.game.tick = 200
-  check(alerts_mod.line("AI") == nil, "alerts: steady state remains silent")
+  check(alerts_mod.line("AI") == nil, "alerts: noisy robot-queue alerts stay silent")
+  -- Urgent attack alert fires on positive delta
+  mock_alerts[1] = { {}, {} }
+  _G.game.tick = 260
+  local atk = alerts_mod.line("AI")
+  check(atk ~= nil and atk:find("entity-under-attack 2 (+2 since last call)", 1, true) ~= nil,
+    "alerts: urgent attack alert fires on increase")
+  -- Expiry of attack alert (2 -> 0) stays silent
+  mock_alerts[1] = nil
+  _G.game.tick = 320
+  check(alerts_mod.line("AI") == nil, "alerts: expired combat alert stays silent (no -N spam)")
   -- Sudden power outage triggers ALERTS line immediately!
   current_no_power = 5
-  _G.game.tick = 300
+  _G.game.tick = 380
   local l = alerts_mod.line("AI")
   check(l ~= nil and l:find("no-power 5 (+5 since last call)", 1, true) ~= nil,
     "alerts: power outage delta surfaces ALERTS line automatically")
   -- Next call at same count is silent again
-  _G.game.tick = 400
+  _G.game.tick = 440
   check(alerts_mod.line("AI") == nil, "alerts: returns to silence once steady")
 end
 

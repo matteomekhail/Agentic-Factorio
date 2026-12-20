@@ -16,19 +16,19 @@ local CACHE_TTL_TICKS = 30
 local MAX_ITEMS = 6
 local NEVER_TRIGGERS = { waiting_for_space_in_destination = true }
 
--- High-urgency native game alert types that always fire on any delta >= 1.
+-- High-urgency native game alert types that trigger ambient ALERTS on positive
+-- deltas (d > 0). Oscillating robot-queue counts (no_material_for_construction,
+-- not_enough_construction_robots, not_enough_repair_packs, turret_fire) are
+-- excluded from ambient triggers to avoid alert fatigue; use `alerts` or
+-- `plan_status` to inspect those on demand.
 local GAME_ALERT_PRIORITY = {
   entity_destroyed = true,
   entity_under_attack = true,
   turret_out_of_ammo = true,
-  turret_fire = true,
   train_no_path = true,
   train_out_of_fuel = true,
-  not_enough_construction_robots = true,
-  not_enough_repair_packs = true,
-  no_material_for_construction = true,
-  no_storage = true,
   fluid_mixing = true,
+  no_storage = true,
 }
 
 local function config()
@@ -147,15 +147,20 @@ function M.line(name)
     local items = {}
     for sname, n in pairs(counts) do
       local d = n - (surf[sname] or 0)
-      local min_d = sname:sub(1, 6) == "alert:" and 1 or threshold(sname)
-      if not NEVER_TRIGGERS[sname] and math.abs(d) >= min_d then
-        items[#items + 1] = { sname = sname, n = n, d = d, urgent = sname:sub(1, 6) == "alert:" }
+      local is_game_alert = sname:sub(1, 6) == "alert:"
+      if is_game_alert then
+        -- Game alerts expire after ~10s; only fire on NEW/increased alerts (d > 0).
+        if d >= 1 then
+          items[#items + 1] = { sname = sname, n = n, d = d, urgent = true }
+        end
+      elseif not NEVER_TRIGGERS[sname] and math.abs(d) >= threshold(sname) then
+        items[#items + 1] = { sname = sname, n = n, d = d, urgent = false }
       end
     end
     for sname, n in pairs(surf) do
-      local min_d = sname:sub(1, 6) == "alert:" and 1 or threshold(sname)
-      if not NEVER_TRIGGERS[sname] and not counts[sname] and math.abs(n) >= min_d then
-        items[#items + 1] = { sname = sname, n = 0, d = -n, urgent = sname:sub(1, 6) == "alert:" }
+      local is_game_alert = sname:sub(1, 6) == "alert:"
+      if not is_game_alert and not NEVER_TRIGGERS[sname] and not counts[sname] and math.abs(n) >= threshold(sname) then
+        items[#items + 1] = { sname = sname, n = 0, d = -n, urgent = false }
       end
     end
     mine[c.surface.name] = copy(counts)
