@@ -81,7 +81,7 @@ async function main(): Promise<void> {
     "start_research", "list_technologies", "cancel_research", "follow_player", "respawn", "stop", "connect_status", "read_chat", "wait_for_chat",
     "production_stats", "equipment_grid", "equip_equipment", "unequip_equipment",
     "plan_build", "plan_upgrade", "plan_deconstruct", "cancel_plan", "plan_status",
-    "export_blueprint", "configure_entity",
+    "export_blueprint", "configure_entity", "connect_wire", "read_circuit",
     "map_overview", "map_warnings", "alerts", "battle_report",
     "trace_belt", "measure_belt", "route_belt", "route_pipe", "throw_capsule", "set_status",
     "register_factorio_agent", "coordinate_submit_jobs", "coordinate_claim_job", "coordinate_takeover_job", "lease_companion",

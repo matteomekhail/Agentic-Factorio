@@ -153,6 +153,9 @@ export interface InspectResult {
   inserter?: { filters?: string[] | Record<string, never>; filter_mode?: string; stack_size?: number };
   rocket_parts?: number;
   rocket_silo_status?: string;
+  train_stop?: { name?: string; trains_limit?: number; priority?: number };
+  wagon_filters?: Record<string, number> | Record<string, never>;
+  wires?: Record<string, number> | Record<string, never>;
 }
 
 export interface ExportBlueprintResult {
@@ -169,6 +172,47 @@ export interface ConfigureEntityResult {
   type: string;
   position: Position;
   applied: string[] | Record<string, never>;
+}
+
+export interface WireOpResult {
+  action: "connect" | "disconnect";
+  wire: "red" | "green" | "copper";
+  changed: boolean;
+  from: { name: string; x: number; y: number; side?: string };
+  to: { name: string; x: number; y: number; side?: string };
+  network_id?: number;
+}
+
+export interface ConnectWireResult {
+  ok_count: number;
+  failed_count: number;
+  results: WireOpResult[] | Record<string, never>;
+  errors?: Array<{ index: number; error: string }> | Record<string, never>;
+}
+
+export interface CircuitSignalEntry {
+  type: string;
+  name: string;
+  count: number;
+}
+
+export interface ReadCircuitEntityResult {
+  name: string;
+  type: string;
+  position: Position;
+  connections: Record<
+    string,
+    { network_id?: number; neighbors: Array<{ name: string; x: number; y: number }> | Record<string, never> }
+  >;
+  signals: {
+    red: CircuitSignalEntry[] | Record<string, never>;
+    green: CircuitSignalEntry[] | Record<string, never>;
+  };
+  output_signals?: {
+    red: CircuitSignalEntry[] | Record<string, never>;
+    green: CircuitSignalEntry[] | Record<string, never>;
+  };
+  control_behavior?: Record<string, unknown>;
 }
 
 export interface TechnologyEntry {

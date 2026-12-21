@@ -12,6 +12,7 @@ import {
   type CancelResearchResult,
   type CanPlaceResult,
   type ConfigureEntityResult,
+  type ConnectWireResult,
   type DescribePrototypesResult,
   type EquipEquipmentResult,
   type EquipmentGridResult,
@@ -30,6 +31,7 @@ import {
   type PlanUpgradeResult,
   type ProductionStatsResult,
   type PrototypeInfo,
+  type ReadCircuitEntityResult,
   type RouteResult,
   type ScanAreaResult,
   type SpawnResult,
@@ -320,6 +322,47 @@ function formatInspect(e: InspectResult): string {
   if (e.rocket_parts !== undefined) {
     const st = e.rocket_silo_status ? ` (${e.rocket_silo_status.replace(/_/g, " ")})` : "";
     parts.push(`Rocket parts: ${e.rocket_parts}${st}.`);
+  }
+  if (e.train_stop) {
+    const lim = e.train_stop.trains_limit !== undefined ? `limit=${e.train_stop.trains_limit}` : "limit=unlimited";
+    const prio = e.train_stop.priority !== undefined ? `, priority=${e.train_stop.priority}` : "";
+    parts.push(`Train stop "${e.train_stop.name ?? "?"}" (${lim}${prio}).`);
+  }
+  if (e.wagon_filters) {
+    const wf = Object.entries(e.wagon_filters).map(([n, q]) => `${n} x${q}`).join(", ");
+    if (wf) parts.push(`Wagon filters: ${wf}.`);
+  }
+  if (e.wires) {
+    const ws = Object.entries(e.wires).map(([k, q]) => `${k}(${q})`).join(", ");
+    if (ws) parts.push(`Wires: ${ws}.`);
+  }
+  return parts.join(" ");
+}
+
+function formatReadCircuit(e: ReadCircuitEntityResult): string {
+  const parts: string[] = [`${e.name} (${e.type}) at (${e.position.x}, ${e.position.y}):`];
+  const conns = Object.entries(e.connections ?? {});
+  if (conns.length === 0) {
+    parts.push("Wires: none.");
+  } else {
+    const desc = conns.map(([k, info]) => {
+      const nb = asArray(info.neighbors).map((n) => `${n.name}@(${n.x},${n.y})`).join(", ");
+      return `${k}[net ${info.network_id ?? "?"}] -> ${nb}`;
+    });
+    parts.push(`Wires: ${desc.join("; ")}.`);
+  }
+  const fmtSigs = (list: unknown) => {
+    const arr = asArray(list as Array<{ name: string; count: number }>);
+    return arr.length === 0 ? "none" : arr.slice(0, 20).map((s) => `${s.name}=${s.count}`).join(", ");
+  };
+  parts.push(`Signals red: ${fmtSigs(e.signals?.red)}; green: ${fmtSigs(e.signals?.green)}.`);
+  if (e.output_signals) {
+    parts.push(
+      `Output signals red: ${fmtSigs(e.output_signals.red)}; green: ${fmtSigs(e.output_signals.green)}.`,
+    );
+  }
+  if (e.control_behavior && Object.keys(e.control_behavior).length > 0) {
+    parts.push(`Behavior: ${JSON.stringify(e.control_behavior)}.`);
   }
   return parts.join(" ");
 }
@@ -1700,47 +1743,186 @@ export function toolSpecs(): ToolSpec[] {
 
     spec(
       "configure_entity",
-      'Configure an existing player-force building in place OR the companion\'s own personal logistics (pass self=true): set chest/wagon red-bar slot limits (inventory_slots or clear_bar), set requester/buffer chest or personal logistic_requests & trash_not_requested & personal_logistics_enabled, set splitter priorities/filters, or set inserter filters/filter_mode/stack_size.',
-      z.object({
-        self: z.boolean().optional().describe("true = configure the companion character's own personal logistic requests"),
-        x: z.number().optional().describe("entity map x (omit when self=true)"),
-        y: z.number().optional().describe("entity map y (omit when self=true)"),
-        unit_number: z.number().int().optional().describe("optional unit_number instead of x+y"),
-        inventory_slots: z.number().int().min(0).optional().describe("usable container slots (0 = fully barred, N = first N slots open)"),
-        clear_bar: z.boolean().optional().describe("true = remove the red inventory bar limit"),
-        logistic_requests: z
-          .array(
-            z.object({
-              name: z.string().min(1),
-              min: z.number().int().min(0),
-              max: z.number().int().min(0).optional(),
-              quality: z.string().min(1).optional(),
-            }),
-          )
-          .max(50)
-          .optional()
-          .describe("requester/buffer chest or personal logistic requests (replaces section 1; pass [] to clear)"),
-        trash_not_requested: z.boolean().optional().describe("auto-trash unrequested items"),
-        personal_logistics_enabled: z.boolean().optional().describe("when self=true: enable/disable personal logistic requests"),
-        splitter: z
-          .object({
-            input_priority: z.enum(["left", "right", "none"]).optional(),
-            output_priority: z.enum(["left", "right", "none"]).optional(),
-            filter: z.string().min(1).optional(),
-            clear_filter: z.boolean().optional(),
-          })
-          .optional()
-          .describe("splitter input/output priority and item filter"),
-        inserter: z
-          .object({
-            filters: z.array(z.string().min(1)).max(5).optional(),
-            clear_filters: z.boolean().optional(),
-            filter_mode: z.enum(["whitelist", "blacklist"]).optional(),
-            stack_size: z.number().int().min(0).optional().describe("0 = reset to default"),
-          })
-          .optional()
-          .describe("inserter item filters, whitelist/blacklist mode, and stack size override"),
-      }),
+      'Configure an existing player-force building in place OR the companion\'s own personal logistics (pass self=true): chest/wagon red-bar slot limits (inventory_slots/clear_bar), cargo-wagon slot filters (wagon_slot_counts/wagon_filters/clear_wagon_filters), logistic_requests & trash_not_requested & personal_logistics_enabled, splitter priorities/filters, inserter filters/stack_size, train_stop (name, trains_limit, priority, circuit train-limit/enable/read), combinator (constant, arithmetic, decider, selector), and circuit/logistic control behavior on any circuit-capable machine (inserters, pumps, belts, roboports, chests, lamps, power-switches, assemblers, drills, accumulators, rail signals, reactors, silos).',
+      (() => {
+        const signalSchema = z.union([
+          z.string().min(1),
+          z.object({
+            type: z.enum(["item", "fluid", "virtual", "entity", "recipe", "quality"]).optional(),
+            name: z.string().min(1),
+            quality: z.string().min(1).optional(),
+          }),
+        ]);
+        const conditionSchema = z.object({
+          first_signal: signalSchema,
+          comparator: z.enum(["<", ">", "=", "==", ">=", "≥", "<=", "≤", "!=", "~=", "≠"]),
+          constant: z.number().int().optional(),
+          second_signal: signalSchema.optional(),
+        });
+        const wireFilterSchema = z.enum(["red", "green", "both"]);
+        return z.object({
+          self: z.boolean().optional().describe("true = configure the companion character's own personal logistic requests"),
+          x: z.number().optional().describe("entity map x (omit when self=true)"),
+          y: z.number().optional().describe("entity map y (omit when self=true)"),
+          unit_number: z.number().int().optional().describe("optional unit_number instead of x+y"),
+          inventory_slots: z.number().int().min(0).optional().describe("usable container slots (0 = fully barred, N = first N slots open)"),
+          clear_bar: z.boolean().optional().describe("true = remove the red inventory bar limit"),
+          wagon_slot_counts: z
+            .record(z.string(), z.number().int().min(0))
+            .optional()
+            .describe('cargo-wagon slot filter allocation, e.g. {"repair-pack":2,"stone-wall":4,"laser-turret":2} (clears and assigns contiguous slots from 1)'),
+          wagon_filters: z
+            .array(z.object({ slot: z.number().int().min(1), item: z.string().nullable() }))
+            .optional()
+            .describe("explicit 1-based cargo-wagon slot filters (item=null clears that slot)"),
+          clear_wagon_filters: z.boolean().optional().describe("true = clear all slot filters on a cargo wagon"),
+          logistic_requests: z
+            .array(
+              z.object({
+                name: z.string().min(1),
+                min: z.number().int().min(0),
+                max: z.number().int().min(0).optional(),
+                quality: z.string().min(1).optional(),
+              }),
+            )
+            .max(50)
+            .optional()
+            .describe("requester/buffer chest or personal logistic requests (replaces section 1; pass [] to clear)"),
+          trash_not_requested: z.boolean().optional().describe("auto-trash unrequested items"),
+          personal_logistics_enabled: z.boolean().optional().describe("when self=true: enable/disable personal logistic requests"),
+          splitter: z
+            .object({
+              input_priority: z.enum(["left", "right", "none"]).optional(),
+              output_priority: z.enum(["left", "right", "none"]).optional(),
+              filter: z.string().min(1).optional(),
+              clear_filter: z.boolean().optional(),
+            })
+            .optional()
+            .describe("splitter input/output priority and item filter"),
+          inserter: z
+            .object({
+              filters: z.array(z.string().min(1)).max(5).optional(),
+              clear_filters: z.boolean().optional(),
+              filter_mode: z.enum(["whitelist", "blacklist"]).optional(),
+              stack_size: z.number().int().min(0).optional().describe("0 = reset to default"),
+            })
+            .optional()
+            .describe("inserter item filters, whitelist/blacklist mode, and stack size override"),
+          train_stop: z
+            .object({
+              name: z.string().min(1).optional().describe("rename station backer_name"),
+              trains_limit: z.number().int().min(0).optional().describe("static train limit (0 = disable)"),
+              clear_limit: z.boolean().optional().describe("true = reset trains_limit to unlimited"),
+              priority: z.number().int().min(0).max(255).optional().describe("station priority 0..255 (default 50)"),
+              enable_disable: z.boolean().optional(),
+              circuit_condition: conditionSchema.optional(),
+              connect_to_logistic_network: z.boolean().optional(),
+              logistic_condition: conditionSchema.optional(),
+              set_trains_limit: z.boolean().optional(),
+              trains_limit_signal: signalSchema.optional(),
+              set_priority: z.boolean().optional(),
+              priority_signal: signalSchema.optional(),
+              send_to_train: z.boolean().optional(),
+              read_from_train: z.boolean().optional(),
+              read_stopped_train: z.boolean().optional(),
+              stopped_train_signal: signalSchema.optional(),
+              read_trains_count: z.boolean().optional(),
+              trains_count_signal: signalSchema.optional(),
+            })
+            .optional()
+            .describe("train-stop name, train limit, priority, and circuit controls"),
+          combinator: z
+            .object({
+              enabled: z.boolean().optional().describe("constant-combinator on/off"),
+              clear: z.boolean().optional().describe("constant-combinator clear signals"),
+              signals: z
+                .array(z.object({ signal: signalSchema, count: z.number().int(), index: z.number().int().min(1).optional() }))
+                .optional()
+                .describe("constant-combinator output signals"),
+              operation: z.string().optional().describe("arithmetic op (+,-,*,/,%,^,<<,>>,AND,OR,XOR) or selector op (select,count,random,stack-size,rocket-capacity,quality-filter,quality-transfer)"),
+              first_signal: signalSchema.optional(),
+              first_constant: z.number().int().optional(),
+              first_wire: wireFilterSchema.optional(),
+              second_signal: signalSchema.optional(),
+              second_constant: z.number().int().optional(),
+              second_wire: wireFilterSchema.optional(),
+              comparator: z.enum(["<", ">", "=", "==", ">=", "≥", "<=", "≤", "!=", "~=", "≠"]).optional(),
+              constant: z.number().int().optional(),
+              output_signal: signalSchema.optional(),
+              copy_count_from_input: z.boolean().optional(),
+              output_constant: z.number().int().optional(),
+              output_wire: wireFilterSchema.optional(),
+              conditions: z
+                .array(
+                  conditionSchema.extend({
+                    compare_type: z.enum(["and", "or"]).optional(),
+                    first_wire: wireFilterSchema.optional(),
+                    second_wire: wireFilterSchema.optional(),
+                  }),
+                )
+                .optional()
+                .describe("decider-combinator conditions (Factorio 2.0/2.1 multi-condition)"),
+              outputs: z
+                .array(
+                  z.object({
+                    signal: signalSchema,
+                    copy_count_from_input: z.boolean().optional(),
+                    constant: z.number().int().optional(),
+                    networks: wireFilterSchema.optional(),
+                  }),
+                )
+                .optional()
+                .describe("decider-combinator outputs"),
+              select_max: z.boolean().optional(),
+              index_constant: z.number().int().optional(),
+              index_signal: signalSchema.optional(),
+              count_signal: signalSchema.optional(),
+              random_update_interval: z.number().int().min(1).optional(),
+            })
+            .optional()
+            .describe("configure constant-, arithmetic-, decider-, or selector-combinator"),
+          circuit: z
+            .object({
+              enable_disable: z.boolean().optional(),
+              circuit_condition: conditionSchema.optional(),
+              connect_to_logistic_network: z.boolean().optional(),
+              logistic_condition: conditionSchema.optional(),
+              read_contents: z.boolean().optional(),
+              read_contents_mode: z.enum(["pulse", "hold", "entire_belt_hold"]).optional(),
+              set_filters: z.boolean().optional(),
+              read_hand_contents: z.boolean().optional(),
+              hand_read_mode: z.enum(["pulse", "hold"]).optional(),
+              set_stack_size: z.boolean().optional(),
+              stack_control_signal: signalSchema.optional(),
+              read_items_mode: z.enum(["none", "logistics", "missing_requests"]).optional(),
+              read_robot_stats: z.boolean().optional(),
+              available_logistic_signal: signalSchema.optional(),
+              total_logistic_signal: signalSchema.optional(),
+              available_construction_signal: signalSchema.optional(),
+              total_construction_signal: signalSchema.optional(),
+              set_recipe: z.boolean().optional(),
+              read_ingredients: z.boolean().optional(),
+              read_working: z.boolean().optional(),
+              working_signal: signalSchema.optional(),
+              read_recipe_finished: z.boolean().optional(),
+              recipe_finished_signal: signalSchema.optional(),
+              read_resources: z.boolean().optional(),
+              resource_read_mode: z.enum(["this_miner", "entire_patch"]).optional(),
+              read_charge: z.boolean().optional(),
+              output_signal: signalSchema.optional(),
+              read_temperature: z.boolean().optional(),
+              temperature_signal: signalSchema.optional(),
+              read_fuel: z.boolean().optional(),
+              use_colors: z.boolean().optional(),
+              always_on: z.boolean().optional(),
+              close_signal: z.boolean().optional(),
+              read_signal: z.boolean().optional(),
+              silo_read_mode: z.enum(["none", "logistic_inventory", "orbital_requests"]).optional(),
+            })
+            .optional()
+            .describe("circuit & logistic network control behavior on inserters, pumps, belts, roboports, chests, lamps, power-switches, assemblers, drills, accumulators, rail signals, reactors, silos"),
+        });
+      })(),
       async (bridge, args) => {
         if (!args.self && args.unit_number === undefined && (args.x === undefined || args.y === undefined)) {
           return "Error: provide x and y (or unit_number) of the entity to configure, or pass self=true for personal logistics.";
@@ -1752,14 +1934,106 @@ export function toolSpecs(): ToolSpec[] {
           unit_number: args.unit_number,
           inventory_slots: args.inventory_slots,
           clear_bar: args.clear_bar,
+          wagon_slot_counts: args.wagon_slot_counts,
+          wagon_filters: args.wagon_filters,
+          clear_wagon_filters: args.clear_wagon_filters,
           logistic_requests: args.logistic_requests,
           trash_not_requested: args.trash_not_requested,
           personal_logistics_enabled: args.personal_logistics_enabled,
           splitter: args.splitter,
           inserter: args.inserter,
+          train_stop: args.train_stop,
+          combinator: args.combinator,
+          circuit: args.circuit,
         });
         const applied = asArray(res.applied).join("; ");
         return `Configured ${res.entity} at (${res.position.x}, ${res.position.y}): ${applied}.`;
+      },
+    ),
+
+    spec(
+      "connect_wire",
+      "Connect or disconnect red, green, or copper wires between player-force entities (respects Factorio wire reach; use electric poles as relays). Supports a single pair OR batch connections (up to 64). For arithmetic/decider/selector combinators, specify from_side/to_side as 'input' (default) or 'output'. For power-switch copper, use 'left' or 'right'.",
+      (() => {
+        const refSchema = z.object({
+          x: z.number().optional(),
+          y: z.number().optional(),
+          unit_number: z.number().int().optional(),
+        });
+        const sideSchema = z.enum(["input", "output", "left", "right"]);
+        const opSchema = z.object({
+          from: refSchema,
+          to: refSchema,
+          wire: z.enum(["red", "green", "copper"]),
+          from_side: sideSchema.optional(),
+          to_side: sideSchema.optional(),
+          action: z.enum(["connect", "disconnect"]).optional().describe("default: connect"),
+        });
+        return z.object({
+          from: refSchema.optional(),
+          to: refSchema.optional(),
+          wire: z.enum(["red", "green", "copper"]).optional(),
+          from_side: sideSchema.optional(),
+          to_side: sideSchema.optional(),
+          action: z.enum(["connect", "disconnect"]).optional(),
+          connections: z.array(opSchema).min(1).max(64).optional().describe("batch wire operations"),
+        });
+      })(),
+      async (bridge, args) => {
+        if (!args.connections && (!args.from || !args.to || !args.wire)) {
+          return "Error: provide from, to, and wire ('red'|'green'|'copper'), or a connections array.";
+        }
+        const res = await bridge.call<ConnectWireResult>("connect_wire", args);
+        const lines: string[] = [];
+        for (const r of asArray(res.results)) {
+          const fs = r.from.side ? `[${r.from.side}]` : "";
+          const ts = r.to.side ? `[${r.to.side}]` : "";
+          const status = r.changed ? (r.action === "connect" ? "connected" : "disconnected") : "already " + (r.action === "connect" ? "connected" : "disconnected");
+          lines.push(
+            `${status} ${r.wire} wire: ${r.from.name}${fs}@(${r.from.x},${r.from.y}) <-> ${r.to.name}${ts}@(${r.to.x},${r.to.y})` +
+              (r.network_id ? ` [net ${r.network_id}]` : ""),
+          );
+        }
+        for (const e of asArray(res.errors)) {
+          lines.push(`Error [#${e.index}]: ${e.error}`);
+        }
+        return lines.join("\n");
+      },
+    ),
+
+    spec(
+      "read_circuit",
+      "Read circuit wire connections, live red/green network signals, and current circuit/combinator/train-stop control behavior for one entity or up to 16 targets in one call. Read-only.",
+      z.object({
+        x: z.number().optional(),
+        y: z.number().optional(),
+        unit_number: z.number().int().optional(),
+        targets: z
+          .array(z.object({ x: z.number(), y: z.number() }))
+          .min(1)
+          .max(16)
+          .optional()
+          .describe("batch: read up to 16 entities in one call"),
+      }),
+      async (bridge, { x, y, unit_number, targets }) => {
+        if (targets && targets.length > 0) {
+          const res = await bridge.call<{
+            entities: Array<(ReadCircuitEntityResult & { error?: undefined }) | { error: string }>;
+          }>("read_circuit", { targets });
+          return asArray(res.entities)
+            .map((e, i) =>
+              "error" in e && e.error
+                ? `(${targets[i]?.x}, ${targets[i]?.y}): ${e.error}`
+                : formatReadCircuit(e as ReadCircuitEntityResult),
+            )
+            .join("\n");
+        }
+        if (unit_number === undefined && (x === undefined || y === undefined)) {
+          return "Error: provide x and y (or unit_number), or targets.";
+        }
+        const position = x !== undefined && y !== undefined ? { x, y } : undefined;
+        const res = await bridge.call<ReadCircuitEntityResult>("read_circuit", { position, unit_number });
+        return formatReadCircuit(res);
       },
     ),
 

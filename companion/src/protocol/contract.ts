@@ -27,6 +27,8 @@ export const RPC_METHODS = [
   "cancel_plan",
   "plan_status",
   "configure_entity",
+  "connect_wire",
+  "read_circuit",
   "map_overview",
   "map_warnings",
   "alerts",

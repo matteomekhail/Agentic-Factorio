@@ -6,6 +6,7 @@
 --   * splitter                      (input/output priority & item filter)
 --   * inserter                      (item filters, whitelist/blacklist, stack size)
 local companion = require("scripts.companion")
+local circuit = require("scripts.circuit")
 
 local M = {}
 
@@ -240,15 +241,21 @@ function M.configure_entity(params)
   end
   local applied = {}
 
-  if not is_self then apply_bar(e, params, applied) end
+  if not is_self then
+    apply_bar(e, params, applied)
+    circuit.apply_wagon_filters(e, params, applied)
+  end
   apply_logistic(e, params, applied, is_self)
   if not is_self then
     apply_splitter(e, params.splitter, applied)
     apply_inserter(e, params.inserter, applied)
+    circuit.apply_train_stop(e, params.train_stop, applied)
+    circuit.apply_combinator(e, params.combinator, applied)
+    circuit.apply_circuit(e, params.circuit, applied)
   end
 
   if #applied == 0 then
-    error("configure_entity needs at least one setting: inventory_slots/clear_bar, logistic_requests/trash_not_requested/personal_logistics_enabled, splitter, or inserter")
+    error("configure_entity needs at least one setting: inventory_slots/clear_bar, wagon_filters/wagon_slot_counts/clear_wagon_filters, logistic_requests/trash_not_requested/personal_logistics_enabled, splitter, inserter, train_stop, combinator, or circuit")
   end
 
   return {

@@ -1,6 +1,7 @@
 -- inspect: detailed view of ONE entity, located by map position (1.5-tile
 -- search, non-characters preferred) or by unit_number (see docs/PROTOCOL.md).
 local companion = require("scripts.companion")
+local circuit = require("scripts.circuit")
 
 local M = {}
 
@@ -320,6 +321,37 @@ local function inspect_one(params)
       end
     end)
   end
+
+  -- Train stop name, train limit & priority.
+  if e.type == "train-stop" then
+    pcall(function()
+      local ts = { name = e.backer_name, priority = e.train_stop_priority }
+      if e.trains_limit and e.trains_limit < 4294967295 then
+        ts.trains_limit = e.trains_limit
+      end
+      out.train_stop = ts
+    end)
+  end
+
+  -- Cargo wagon slot filters summary.
+  if e.type == "cargo-wagon" then
+    pcall(function()
+      local inv = e.get_inventory(defines.inventory.cargo_wagon)
+      if inv and inv.supports_filters() then
+        local counts = {}
+        for i = 1, #inv do
+          local f = inv.get_filter(i)
+          local fname = type(f) == "table" and f.name or (type(f) == "string" and f or nil)
+          if fname then counts[fname] = (counts[fname] or 0) + 1 end
+        end
+        if next(counts) ~= nil then out.wagon_filters = counts end
+      end
+    end)
+  end
+
+  -- Compact circuit wire connection summary.
+  local wires = circuit.wire_summary(e)
+  if wires then out.wires = wires end
 
   return out
 end

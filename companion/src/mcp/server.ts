@@ -93,7 +93,7 @@ const READ_ONLY_GAME_TOOLS = new Set([
   "describe_prototype", "analyze_factory", "can_place", "find_buildable_area",
   "list_blueprints", "read_blueprint", "export_blueprint", "list_trains",
   "production_stats", "equipment_grid", "plan_status", "list_technologies",
-  "map_overview", "map_warnings", "alerts", "battle_report", "trace_belt",
+  "map_overview", "map_warnings", "alerts", "battle_report", "trace_belt", "read_circuit",
 ]);
 
 export async function runMcpServer(opts: McpServerOptions): Promise<void> {
