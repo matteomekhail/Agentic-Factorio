@@ -658,10 +658,11 @@ do
 end
 
 -- Ambient alerts delta test
-_G.defines.entity_status = { working = 1, no_power = 2 }
+_G.defines.entity_status = { working = 1, no_power = 2, full_output = 3, no_ingredients = 4, item_ingredient_shortage = 5 }
 _G.defines.alert_type = { entity_under_attack = 1, no_material_for_construction = 2, not_enough_construction_robots = 3 }
 package.loaded["scripts.perceive"] = { power_summary = function() return nil end }
 local current_no_power = 0
+local current_cycle_noise = 0
 local mock_alerts = {}
 _G.game.connected_players = {
   {
@@ -672,7 +673,12 @@ _G.game.connected_players = {
 route_surface.find_entities_filtered = function()
   local out = {}
   for i = 1, current_no_power do
-    out[i] = { valid = true, type = "assembling-machine", status = 2 }
+    out[#out + 1] = { valid = true, type = "assembling-machine", status = 2 }
+  end
+  for i = 1, current_cycle_noise do
+    out[#out + 1] = { valid = true, type = "assembling-machine", status = 3 }
+    out[#out + 1] = { valid = true, type = "furnace", status = 4 }
+    out[#out + 1] = { valid = true, type = "assembling-machine", status = 5 }
   end
   return out
 end
@@ -681,10 +687,11 @@ local alerts_mod = require("scripts.alerts")
 do
   -- First call sets baseline (silent)
   check(alerts_mod.line("AI") == nil, "alerts: initial call establishes baseline silently")
-  -- Oscillating robot-queue alerts must NOT trigger ambient ALERTS noise
+  -- Oscillating robot-queue alerts and normal machine-cycle statuses stay silent
   mock_alerts = { [2] = { {}, {}, {} }, [3] = { {}, {} } }
+  current_cycle_noise = 12
   _G.game.tick = 200
-  check(alerts_mod.line("AI") == nil, "alerts: noisy robot-queue alerts stay silent")
+  check(alerts_mod.line("AI") == nil, "alerts: noisy robot-queue and machine-cycle statuses stay silent")
   -- Urgent attack alert fires on positive delta
   mock_alerts[1] = { {}, {} }
   _G.game.tick = 260

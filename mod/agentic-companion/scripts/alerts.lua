@@ -14,7 +14,14 @@ local M = {}
 
 local CACHE_TTL_TICKS = 30
 local MAX_ITEMS = 6
-local NEVER_TRIGGERS = { waiting_for_space_in_destination = true }
+local NEVER_TRIGGERS = {
+  waiting_for_space_in_destination = true,
+  full_output = true,
+  output_full = true,
+  no_ingredients = true,
+  item_ingredient_shortage = true,
+  fluid_ingredient_shortage = true,
+}
 
 -- High-urgency native game alert types that trigger ambient ALERTS on positive
 -- deltas (d > 0). Oscillating robot-queue counts (no_material_for_construction,
@@ -221,7 +228,7 @@ function M.on_command(e)
     return "unknown category '" .. args[1] .. "'"
   end
   if NEVER_TRIGGERS[sname] then
-    return label(sname) .. " never triggers alerts (back-pressure summary only)"
+    return label(sname) .. " is muted in ambient alerts (inspect via analyze_factory or map_warnings)"
   end
   if args[2] == "reset" or args[2] == "clear" then
     c.by_category[sname] = nil
