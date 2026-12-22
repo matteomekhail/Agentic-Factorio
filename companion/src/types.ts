@@ -517,6 +517,7 @@ export interface PlanStatusResult {
   area: { left_top: Position; right_bottom: Position };
   ghosts_total: number;
   ghosts: PlanCountGroup[] | Record<string, never>;
+  ghost_bounds?: { min_x: number; min_y: number; max_x: number; max_y: number } | null;
   upgrades_total: number;
   upgrades: PlanCountGroup[] | Record<string, never>;
   deconstructions_total: number;
@@ -608,6 +609,14 @@ export type Task =
   | { type: "rotate"; target: Position; direction?: number }
   // Sequential multi-entity build; max 100 steps, failed steps skipped unless stop_on_error.
   | { type: "build_plan"; steps: BuildPlanStep[]; stop_on_error?: boolean; auto_craft?: boolean }
+  | {
+      type: "build_ghosts";
+      center?: Position;
+      radius?: number;
+      names?: string[];
+      max_count?: number;
+      auto_craft?: boolean;
+    }
   // Build a whole reachable blueprint (starter books etc.) at an anchor; max 1000 entities.
   | { type: "build_blueprint"; label: string; book?: string; anchor: Position; stop_on_error?: boolean }
   // Consent-gated: the mod fails the task unless confirm is true.

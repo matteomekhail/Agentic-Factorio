@@ -38,6 +38,7 @@ local runners = {
   defend_area = require("scripts.actions.defend"),
   build_plan = build_plan,
   build_blueprint = require("scripts.actions.build_blueprint"),
+  build_ghosts = require("scripts.actions.build_ghosts"),
   deconstruct = deconstruct,
   fight = fight,
   throw_capsule = capsule,

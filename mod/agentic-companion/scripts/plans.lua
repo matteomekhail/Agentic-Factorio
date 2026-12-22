@@ -490,6 +490,7 @@ function M.plan_status(params)
 
   local ghost_counts, upgrade_counts, decon_counts = {}, {}, {}
   local ghosts_total, upgrades_total, decons_total = 0, 0, 0
+  local g_min_x, g_min_y, g_max_x, g_max_y = math.huge, math.huge, -math.huge, -math.huge
 
   for _, g in ipairs(surface.find_entities_filtered({
     area = area,
@@ -500,6 +501,10 @@ function M.plan_status(params)
       local gname = g.ghost_name or g.name
       ghost_counts[gname] = (ghost_counts[gname] or 0) + 1
       ghosts_total = ghosts_total + 1
+      if g.position.x < g_min_x then g_min_x = g.position.x end
+      if g.position.y < g_min_y then g_min_y = g.position.y end
+      if g.position.x > g_max_x then g_max_x = g.position.x end
+      if g.position.y > g_max_y then g_max_y = g.position.y end
     end
   end
 
@@ -569,6 +574,12 @@ function M.plan_status(params)
     },
     ghosts_total = ghosts_total,
     ghosts = top_counts(ghost_counts),
+    ghost_bounds = ghosts_total > 0 and {
+      min_x = round1(g_min_x),
+      min_y = round1(g_min_y),
+      max_x = round1(g_max_x),
+      max_y = round1(g_max_y),
+    } or nil,
     upgrades_total = upgrades_total,
     upgrades = top_counts(upgrade_counts),
     deconstructions_total = decons_total,

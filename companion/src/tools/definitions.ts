@@ -1003,6 +1003,37 @@ export function toolSpecs(): ToolSpec[] {
     ),
 
     spec(
+      "build_ghosts",
+      "Hand-build existing player-force blueprint ghosts in an area (great when the human player stamps blueprints before construction bots unlock): walks nearest-first to matching entity-ghosts, optionally hand-crafts missing placeable items first (auto_craft default true), and revives each ghost using real items from the companion's inventory (preserving recipes, filters, bars, circuit wires, and train-stop settings). Skips already-built ghosts and reports exact missing items if inventory runs short.",
+      z.object({
+        x: z.number().optional().describe("search center x (default: companion position)"),
+        y: z.number().optional().describe("search center y (default: companion position)"),
+        radius: z.number().min(1).max(120).optional().describe("search radius in tiles, default 40, max 120"),
+        names: z
+          .array(z.string().min(1))
+          .optional()
+          .describe("optional filter of entity/item names to build (omit for all ghosts in range)"),
+        max_count: z.number().int().min(1).max(200).optional().describe("max ghosts to build in one task, default 100"),
+        auto_craft: z.boolean().optional().describe("hand-craft missing enabled items first (default true)"),
+      }),
+      async (bridge, { x, y, radius, names, max_count, auto_craft }) => {
+        if ((x === undefined) !== (y === undefined)) {
+          return "Error: provide both x and y for center, or omit both to search around the companion.";
+        }
+        const task: Task = {
+          type: "build_ghosts",
+          center: x !== undefined && y !== undefined ? { x, y } : undefined,
+          radius,
+          names,
+          max_count,
+          auto_craft,
+        };
+        const limit = max_count ?? 100;
+        return bridge.enqueueAndWait(task, { timeoutMs: 60_000 + limit * 10_000 });
+      },
+    ),
+
+    spec(
       "build_blueprint",
       "Build a WHOLE blueprint from the reachable library (see list_blueprints — your starter books count) in ONE call: give the label and the anchor where the print's top-left entity goes, and the companion walks and places every entity itself, recipes included — you never read or copy the entity list. Prepare first: read_blueprint {label, limit:1} returns the full item bill and footprint; find_buildable_area picks a clear anchor; steps missing items or blocked ground fail individually and are listed in the outcome. Up to 1000 entities. Prefer background:true — big prints take minutes.",
       z.object({
@@ -1475,7 +1506,7 @@ export function toolSpecs(): ToolSpec[] {
           asArray(groups).map((g) => `${g.name} x${g.count}`).join(", ");
         const lines = [
           `Plan status on ${res.surface} [(${res.area.left_top.x}, ${res.area.left_top.y})..(${res.area.right_bottom.x}, ${res.area.right_bottom.y})]:`,
-          `Ghosts: ${res.ghosts_total}${res.ghosts_total > 0 ? ` (${fmtGroups(res.ghosts)})` : ""}.`,
+          `Ghosts: ${res.ghosts_total}${res.ghosts_total > 0 ? ` (${fmtGroups(res.ghosts)})` : ""}${res.ghost_bounds ? ` bounds=(${res.ghost_bounds.min_x},${res.ghost_bounds.min_y})..(${res.ghost_bounds.max_x},${res.ghost_bounds.max_y})` : ""}.`,
           `Upgrades/downgrades: ${res.upgrades_total}${res.upgrades_total > 0 ? ` (${fmtGroups(res.upgrades)})` : ""}.`,
           `Deconstructions: ${res.deconstructions_total}${res.deconstructions_total > 0 ? ` (${fmtGroups(res.deconstructions)})` : ""}.`,
           `Roboports in area: ${res.roboports_in_area}.`,
