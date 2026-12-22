@@ -14,6 +14,8 @@ local drive = require("scripts.actions.drive")
 local build_plan = require("scripts.actions.build_plan")
 local deconstruct = require("scripts.actions.deconstruct")
 local fight = require("scripts.actions.fight")
+local capsule = require("scripts.actions.capsule")
+local belts = require("scripts.belts")
 
 local M = {}
 
@@ -36,8 +38,11 @@ local runners = {
   defend_area = require("scripts.actions.defend"),
   build_plan = build_plan,
   build_blueprint = require("scripts.actions.build_blueprint"),
+  build_ghosts = require("scripts.actions.build_ghosts"),
   deconstruct = deconstruct,
   fight = fight,
+  throw_capsule = capsule,
+  measure_belt = belts.measure,
 }
 
 -- One lane (queue + active) per companion; tasks in different lanes run in

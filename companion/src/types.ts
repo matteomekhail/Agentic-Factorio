@@ -91,12 +91,8 @@ export interface GetStateResult {
     queue_length: number;
     /** Vehicle name when the companion is at the wheel. */
     vehicle?: string;
-    /** Gun/ammo/armor slots (v3). Lua may omit empty slots or send null. */
-    equipment?: {
-      gun?: string | null;
-      ammo?: Record<string, number> | Record<string, never> | null;
-      armor?: string | null;
-    };
+    /** Gun/ammo/armor slots + optional armor grid summary. Lua may omit empty slots or send null. */
+    equipment?: EquipResult;
   };
   players: Array<{ name: string; position: Position; distance: number }> | Record<string, never>;
   resource_patches: ResourcePatch[] | Record<string, never>;
@@ -149,6 +145,197 @@ export interface InspectResult {
   fluids?: Record<string, number> | Record<string, never>;
   /** Set when the entity has a fluid system but it's completely dry. */
   no_fluids?: boolean;
+  inventory_slots_limit?: number;
+  inventory_slots_total?: number;
+  logistic_requests?: Array<{ name: string; min: number; max?: number }> | Record<string, never>;
+  trash_not_requested?: boolean;
+  splitter?: { input_priority?: string; output_priority?: string; filter?: string };
+  inserter?: { filters?: string[] | Record<string, never>; filter_mode?: string; stack_size?: number };
+  rocket_parts?: number;
+  rocket_silo_status?: string;
+  train_stop?: { name?: string; trains_limit?: number; priority?: number };
+  wagon_filters?: Record<string, number> | Record<string, never>;
+  wires?: Record<string, number> | Record<string, never>;
+}
+
+export interface ExportBlueprintResult {
+  string: string;
+  label?: string;
+  entity_counts: Record<string, number> | Record<string, never>;
+  total_entities: number;
+  size: { w: number; h: number };
+  area: { left_top: Position; right_bottom: Position };
+}
+
+export interface ConfigureEntityResult {
+  entity: string;
+  type: string;
+  position: Position;
+  applied: string[] | Record<string, never>;
+}
+
+export interface WireOpResult {
+  action: "connect" | "disconnect";
+  wire: "red" | "green" | "copper";
+  changed: boolean;
+  from: { name: string; x: number; y: number; side?: string };
+  to: { name: string; x: number; y: number; side?: string };
+  network_id?: number;
+}
+
+export interface ConnectWireResult {
+  ok_count: number;
+  failed_count: number;
+  results: WireOpResult[] | Record<string, never>;
+  errors?: Array<{ index: number; error: string }> | Record<string, never>;
+}
+
+export interface CircuitSignalEntry {
+  type: string;
+  name: string;
+  count: number;
+}
+
+export interface ReadCircuitEntityResult {
+  name: string;
+  type: string;
+  position: Position;
+  connections: Record<
+    string,
+    { network_id?: number; neighbors: Array<{ name: string; x: number; y: number }> | Record<string, never> }
+  >;
+  signals: {
+    red: CircuitSignalEntry[] | Record<string, never>;
+    green: CircuitSignalEntry[] | Record<string, never>;
+  };
+  output_signals?: {
+    red: CircuitSignalEntry[] | Record<string, never>;
+    green: CircuitSignalEntry[] | Record<string, never>;
+  };
+  control_behavior?: Record<string, unknown>;
+}
+
+export interface TechnologyEntry {
+  name: string;
+  label: string;
+  status: string;
+  order: string;
+  level: number;
+  infinite: boolean;
+  prereqs: string[] | Record<string, never>;
+  missing: string[] | Record<string, never>;
+  bill: Record<string, number> | Record<string, never>;
+  unit_time_s: number;
+}
+
+export interface ListTechnologiesResult {
+  filter: string;
+  search?: string | null;
+  current?: string | null;
+  progress: number;
+  queue: string[] | Record<string, never>;
+  counts: Record<string, number>;
+  techs: TechnologyEntry[] | Record<string, never>;
+}
+
+export interface CancelResearchResult {
+  cancelled: string;
+  dropped?: string[] | Record<string, never>;
+  queue: string[] | Record<string, never>;
+}
+
+export interface MapOverviewResult {
+  surface: string;
+  center: Position;
+  radius: number;
+  known_chunks: number;
+  total_chunks: number;
+  groups:
+    | Array<{
+        kind: string;
+        count: number;
+        chunks: number;
+        center: Position;
+        at: Position;
+        area: { x1: number; y1: number; x2: number; y2: number };
+        distance: number;
+      }>
+    | Record<string, never>;
+}
+
+export interface MapWarningsResult {
+  surface: string;
+  entities_checked: number;
+  with_problems: number;
+  groups:
+    | Array<{
+        problem: string;
+        count: number;
+        idle?: boolean;
+        more?: number;
+        by_name: Record<string, number>;
+        entities: Array<{ name: string; x: number; y: number }>;
+      }>
+    | Record<string, never>;
+}
+
+export interface AlertsResult {
+  surface: string;
+  tick: number;
+  note?: string;
+  groups:
+    | Array<{
+        type: string;
+        count: number;
+        alerts: Array<{ name: string; x?: number; y?: number; tick: number }>;
+      }>
+    | Record<string, never>;
+}
+
+export interface BattleReportResult {
+  surface: string;
+  tick: number;
+  damaged?: Array<{ name: string; x: number; y: number; hp: number; max_hp: number; pct: number }> | Record<string, never>;
+  turrets_no_ammo?: Array<{ name: string; x: number; y: number }> | Record<string, never>;
+  enemy_clusters?:
+    | Array<{
+        count: number;
+        center: Position;
+        top_names: string[] | Record<string, never>;
+        nearest?: { name: string; distance: number } | null;
+      }>
+    | Record<string, never>;
+  recent?: Array<{ id: number; tick: number; kind: string; text: string }> | Record<string, never>;
+}
+
+export interface TraceBeltResult {
+  tiles: number;
+  belt_name: string;
+  start: Position;
+  finish: Position;
+  legs: Array<{ from: Position; to: Position; direction: string; tiles: number }> | Record<string, never>;
+  left: { items: Record<string, number> | Record<string, never>; count: number; fill_pct: number };
+  right: { items: Record<string, number> | Record<string, never>; count: number; fill_pct: number };
+  unpaired_undergrounds?:
+    | Array<{ name: string; kind: string; position: Position; direction: string }>
+    | Record<string, never>;
+}
+
+export interface RouteResult {
+  kind: "belt" | "pipe";
+  item: string;
+  underground_item?: string | null;
+  from: Position;
+  to: Position;
+  steps:
+    | Array<{ item: string; position: Position; direction: number; type?: "input" | "output" | null }>
+    | Record<string, never>;
+  step_count: number;
+  underground_pairs: number;
+  item_bill: Record<string, number> | Record<string, never>;
+  expansions: number;
+  mode: "plan" | "ghost" | "build";
+  execution?: PlanBuildResult | { task_id: number; companion: string } | null;
 }
 
 export interface StartResearchResult {
@@ -215,12 +402,133 @@ export interface BuildableArea {
   trees_in_area: number;
 }
 
+export interface EquipmentGridEntry {
+  name: string;
+  position: Position;
+  energy_kj?: number;
+  max_energy_kj?: number;
+  shield?: number;
+  max_shield?: number;
+}
+
+export interface EquipmentGridSummary {
+  width: number;
+  height: number;
+  counts: Record<string, number> | Record<string, never>;
+  generator_kw: number;
+  solar_kw: number;
+  shield: number;
+  max_shield: number;
+  movement_bonus: number;
+  inventory_bonus: number;
+}
+
+export interface EquipmentGridResult extends EquipmentGridSummary {
+  equipment: EquipmentGridEntry[] | Record<string, never>;
+  battery_kj: number;
+  battery_capacity_kj: number;
+}
+
+export interface EquipEquipmentResult {
+  name: string;
+  placed: number;
+  requested: number;
+  grid: EquipmentGridResult;
+}
+
+export interface UnequipEquipmentResult {
+  removed: Record<string, number> | Record<string, never>;
+  grid: EquipmentGridResult;
+}
+
 /** Result of the `equip` method: the equipment slots after the call. */
 export interface EquipResult {
   gun?: string | null;
-  ammo?: string | null;
+  ammo?: Record<string, number> | Record<string, never> | null;
   armor?: string | null;
-  ammo_count?: number;
+  grid?: EquipmentGridSummary | null;
+}
+
+export interface ProductionStatsRow {
+  name: string;
+  kind: "item" | "fluid";
+  produced_per_min: number;
+  consumed_per_min: number;
+  net_per_min: number;
+  produced_all_time: number;
+  consumed_all_time: number;
+}
+
+export interface ProductionStatsResult {
+  window: string;
+  surface: string;
+  rows: ProductionStatsRow[] | Record<string, never>;
+  total_rows: number;
+}
+
+export interface PlanBuildResult {
+  placed: number;
+  failed: number;
+  total: number;
+  obstacles_marked: number;
+  failures?: Array<{ index: number; reason: string }> | Record<string, never>;
+  skipped?: string[] | Record<string, never>;
+}
+
+export interface PlanUpgradeResult {
+  from: string;
+  to: string;
+  quality?: string | null;
+  matched: number;
+  ordered: number;
+  rejected: number;
+}
+
+export interface PlanDeconstructResult {
+  marked: number;
+  already_marked: number;
+  skipped: number;
+}
+
+export interface CancelPlanResult {
+  ghosts_removed: number;
+  upgrades_cancelled: number;
+  deconstructions_cancelled: number;
+}
+
+export interface PlanCountGroup {
+  name: string;
+  count: number;
+}
+
+export interface LogisticNetworkSummary {
+  index: number;
+  cells: number;
+  available_construction_robots: number;
+  all_construction_robots: number;
+  available_logistic_robots: number;
+  all_logistic_robots: number;
+  providers: number;
+  requesters: number;
+}
+
+export interface PlanStatusResult {
+  surface: string;
+  area: { left_top: Position; right_bottom: Position };
+  ghosts_total: number;
+  ghosts: PlanCountGroup[] | Record<string, never>;
+  ghost_bounds?: { min_x: number; min_y: number; max_x: number; max_y: number } | null;
+  upgrades_total: number;
+  upgrades: PlanCountGroup[] | Record<string, never>;
+  deconstructions_total: number;
+  deconstructions: PlanCountGroup[] | Record<string, never>;
+  roboports_in_area: number;
+  networks: LogisticNetworkSummary[] | Record<string, never>;
+  personal_roboport?: {
+    construction_radius: number;
+    stationed_construction_robots: number;
+    allow_dispatching_robots: boolean;
+  } | null;
 }
 
 /** One entity of a decoded blueprint (`import_blueprint`). */
@@ -301,6 +609,14 @@ export type Task =
   | { type: "rotate"; target: Position; direction?: number }
   // Sequential multi-entity build; max 100 steps, failed steps skipped unless stop_on_error.
   | { type: "build_plan"; steps: BuildPlanStep[]; stop_on_error?: boolean; auto_craft?: boolean }
+  | {
+      type: "build_ghosts";
+      center?: Position;
+      radius?: number;
+      names?: string[];
+      max_count?: number;
+      auto_craft?: boolean;
+    }
   // Build a whole reachable blueprint (starter books etc.) at an anchor; max 1000 entities.
   | { type: "build_blueprint"; label: string; book?: string; anchor: Position; stop_on_error?: boolean }
   // Consent-gated: the mod fails the task unless confirm is true.
@@ -311,7 +627,11 @@ export type Task =
       area?: { center: Position; radius: number };
     }
   // Anchored area combat; flee_below = health fraction to retreat at.
-  | { type: "fight"; target?: Position; radius?: number; flee_below?: number };
+  | { type: "fight"; target?: Position; radius?: number; flee_below?: number }
+  // Throw combat/utility capsule or eat fish (use-on-self).
+  | { type: "throw_capsule"; item: string; target?: Position; count?: number }
+  // Multi-tick belt throughput measurement on a single tile.
+  | { type: "measure_belt"; target: Position; seconds?: number };
 
 export type TaskStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 

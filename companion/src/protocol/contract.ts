@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** Executable manifest shared by runtime validation and conformance tests. */
 export const RPC_METHODS = [
@@ -14,12 +14,35 @@ export const RPC_METHODS = [
   "inspect",
   "analyze_factory",
   "start_research",
+  "list_technologies",
+  "cancel_research",
   "equip",
+  "equipment_grid",
+  "equip_equipment",
+  "unequip_equipment",
+  "production_stats",
+  "plan_build",
+  "plan_upgrade",
+  "plan_deconstruct",
+  "cancel_plan",
+  "plan_status",
+  "configure_entity",
+  "connect_wire",
+  "read_circuit",
+  "map_overview",
+  "map_warnings",
+  "alerts",
+  "battle_report",
+  "trace_belt",
+  "route_belt",
+  "route_pipe",
+  "set_status",
   "scan_area",
   "can_place",
   "find_buildable_area",
   "describe_prototype",
   "import_blueprint",
+  "export_blueprint",
   "list_blueprints",
   "read_blueprint",
   "take_screenshot",
@@ -47,6 +70,7 @@ const successEnvelopeSchema = z.object({
   ok: z.literal(true),
   data: z.unknown().optional(),
   chunked: z.literal(false).optional(),
+  alerts: z.string().optional(),
 });
 
 export const chunkedEnvelopeSchema = z.object({

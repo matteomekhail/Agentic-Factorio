@@ -1,9 +1,9 @@
-# Mod ↔ Companion protocol (v3 — executable contract)
+# Mod ↔ Companion protocol (v5 — executable contract)
 
 The runtime method manifest and envelope validator live in
 `companion/src/protocol/contract.ts`. A conformance test verifies that every
 method registered by the Lua mod appears in that manifest. `ping` returns
-`protocol_version: 4`; incompatible clients must fail with an actionable error.
+`protocol_version: 5`; incompatible clients must fail with an actionable error.
 
 This file is the **single source of truth** for the JSON contract between the Factorio mod
 (`mod/agentic-companion`) and the companion app (`companion/`). Both sides must conform to it.
@@ -383,6 +383,61 @@ same time.
   queue_length, vehicle?, dead?}]`.
 - On the TS side the tool registry injects `companion` automatically: every tool schema
   gains the optional field and a scoped Bridge merges it into all mod calls.
+
+## v5 — production statistics, equipment grid & robot planning
+
+### Production statistics
+
+`production_stats` — `{ window?: "5s"|"1m"|"10m"|"1h"|"10h"|"50h"|"250h"|"1000h", names?: string[], kind?: "both"|"item"|"fluid", top?: 20 }` →
+`{ window, surface, rows: [{name, kind, produced_per_min, consumed_per_min, net_per_min, produced_all_time, consumed_all_time}], total_rows }`
+Queries the force's item and fluid production statistics on the current surface over any
+standard production-statistics timeframe. Hand-crafting and script mining record their
+produced flows explicitly via `stats.record_produced`.
+
+### Equipment grid (and grid-preserving armor swaps)
+
+`equip` swaps armor with `LuaItemStack.swap_stack` so installed equipment grids are
+preserved across armor swaps. `get_state` and `check_inventory` include a compact `grid`
+summary inside `equipment` whenever the equipped armor has a grid.
+
+- `equipment_grid` — `{}` → `{ width, height, counts, equipment: [{name, position:{x,y}, energy_kj?, max_energy_kj?, shield?, max_shield?}], generator_kw, solar_kw, battery_kj, battery_capacity_kj, shield, max_shield, movement_bonus, inventory_bonus }`
+- `equip_equipment` — `{ name, count?: 1, position?: {x,y} }` → `{ name, placed, requested, grid }`. Consumes real item(s) from the companion's main inventory before `grid.put` and restores on failure.
+- `unequip_equipment` — `{ name?, count?: 1, position?: {x,y}, all?: false }` → `{ removed: {name: count}, grid }`. Returns removed equipment to the main inventory (spilling overflow).
+
+### Robot planning (ghosts, upgrades/downgrades, robot deconstruction)
+
+All robot planning RPCs are instant and preserve fair-play invariants: `plan_build` only
+creates `entity-ghost` entities (never calls `revive()`, never mints items), and
+`plan_deconstruct` is consent-gated (`confirm: true`).
+
+- `plan_build` — `{ steps?: [{item?, entity?, position:{x,y}, direction?, recipe?, type?}], label?, book?, player?, blueprint_string?, anchor?: {x,y}, direction?: 0|4|8|12, force_build?: true }` → `{ placed, failed, total, obstacles_marked, failures?, skipped? }`. Marks obstructing trees/rocks for robot deconstruction when `force_build` is true.
+- `plan_upgrade` — `{ from, to, quality?, center?: {x,y}, radius?: 30, area?: {left_top, right_bottom} }` → `{ from, to, quality?, matched, ordered, rejected }`. Supports both upgrades and downgrades using `LuaEntity.order_upgrade`.
+- `plan_deconstruct` — `{ confirm: true, center?: {x,y}, radius?: 20, area?: {left_top, right_bottom}, names?, trees_and_rocks_only?: false }` → `{ marked, already_marked, skipped }`.
+- `cancel_plan` — `{ kind?: "all"|"ghosts"|"upgrades"|"deconstruction", center?: {x,y}, radius?: 30, area?: {left_top, right_bottom}, names? }` → `{ ghosts_removed, upgrades_cancelled, deconstructions_cancelled }`.
+- `plan_status` — `{ center?: {x,y}, radius?: 60, area?: {left_top, right_bottom} }` → `{ surface, area, ghosts_total, ghosts, upgrades_total, upgrades, deconstructions_total, deconstructions, roboports_in_area, networks, personal_roboport? }`.
+
+### Blueprint export, entity configuration & research queue
+
+- `export_blueprint` — `{ center?: {x,y}, radius?: 16, area?: {left_top, right_bottom}, label?, include_modules?: true, include_station_names?: true }` → `{ string, label?, entity_counts, total_entities, size, area }`. Captures existing player-force buildings as a standard `0eNq...` blueprint string.
+- `configure_entity` — `{ position?: {x,y}, unit_number?, inventory_slots?, clear_bar?, logistic_requests?: [{name, min, max?, quality?}], trash_not_requested?, splitter?: {input_priority?, output_priority?, filter?, clear_filter?}, inserter?: {filters?, clear_filters?, filter_mode?, stack_size?} }` → `{ entity, type, position, applied }`.
+- `list_technologies` — `{ status?: "available"|"researched"|"in-progress"|"queued"|"trigger"|"locked"|"all", search? }` → `{ filter, search?, current?, progress, queue, counts, techs }`.
+- `cancel_research` — `{ technology }` → `{ cancelled, dropped?, queue }`. Removes a queued (not-yet-started) technology while guarding active research progress.
+- `inspect` also surfaces `inventories.modules`, `inventory_slots_limit`, `logistic_requests`, `splitter`, `inserter`, and `rocket_parts`/`rocket_silo_status` when present.
+
+### Ambient alerts, fog of war, map/combat awareness, routing & spectating
+
+- **Ambient `ALERTS:` envelope field:** `rpc.lua` attaches an optional `alerts` string to successful RPC responses whenever Factorio's native alert panel or force-wide machine warning counts change since that companion's last call (silent at steady state). `Bridge.drainAlerts()` appends it automatically to MCP tool results. Tunable via `/alerts-threshold`.
+- **Fog of war (`scripts/vision.lua`):** tracks per-force explored chunks around companion characters alongside native charted chunks (granting a 200-tile freeplay start area).
+- `map_overview` — `{ center?: {x,y}, radius?: 320 }` → chunk-resolution resource, water, nature and enemy-base groups on charted ground.
+- `map_warnings` — `{}` → force-wide machine warnings on charted ground, grouped by problem.
+- `alerts` — `{}` → live Factorio alert panel (via connected player) with positions.
+- `battle_report` — `{ recent_s?: 60 }` → damaged entities, empty turrets, enemy clusters on charted ground, and recent combat events.
+- `trace_belt` — `{ position: {x,y} }` → upstream/downstream belt legs, per-lane contents/fill%, and unpaired underground warnings.
+- `route_belt` / `route_pipe` — `{ from: {x,y}, to: {x,y}, item?, allow_underground?: true, clear_obstacles?: true, mode?: "plan"|"ghost"|"build" }` → weighted A* route with underground hops and optional ghost/build execution.
+- `measure_belt` (task) — `{ type: "measure_belt", target: {x,y}, seconds?: 5 }` → multi-tick per-lane items/min throughput vs capacity.
+- `throw_capsule` (task) — `{ type: "throw_capsule", item, target?: {x,y}, count?: 1 }` → throws combat/utility capsules (grenades, poison/slowdown/defender capsules, cliff explosives) or consumes fish for healing.
+- `fight` (task) — supports tank/car vehicle combat, kiting against melee enemies, and safe retreat to spawn/character (never a Remote View camera).
+- `set_status` — `{ text? }` → sets status line shown under `/follow-cam` / `/follow-cams` spectator windows (`/follow`, `/follow-cam`, `/follow-cams`, `/unfollow`).
 
 ## Conventions
 

@@ -2,6 +2,7 @@
 -- returns how many it actually started; the queue progresses on a detached
 -- character and is polled via crafting_queue_size.
 local companion = require("scripts.companion")
+local stats = require("scripts.stats")
 
 local M = {}
 
@@ -87,6 +88,7 @@ function M.tick(task)
   for _, name in ipairs(s.product_names) do
     local gained = c.get_item_count(name) - s.products_before[name]
     if gained > 0 then
+      stats.record_produced(c, name, gained)
       parts[#parts + 1] = string.format("+%d %s", gained, name)
     end
   end

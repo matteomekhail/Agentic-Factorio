@@ -1,6 +1,7 @@
 -- inspect: detailed view of ONE entity, located by map position (1.5-tile
 -- search, non-characters preferred) or by unit_number (see docs/PROTOCOL.md).
 local companion = require("scripts.companion")
+local circuit = require("scripts.circuit")
 
 local M = {}
 
@@ -55,6 +56,16 @@ local function collect_inventories(entity)
       end
     end
   end
+  local ok_mod, mod_inv = pcall(entity.get_module_inventory)
+  if ok_mod and mod_inv and not mod_inv.is_empty() then
+    local bucket = result.modules or {}
+    result.modules = bucket
+    for _, item in ipairs(mod_inv.get_contents()) do
+      bucket[item.name] = (bucket[item.name] or 0) + item.count
+    end
+    found = true
+  end
+
   if found then return result end
   return nil
 end
@@ -229,6 +240,118 @@ local function inspect_one(params)
   if belt then out.belt_contents = belt end
 
   collect_fluids(e, out)
+
+  -- Chest / wagon red-bar slot limit.
+  pcall(function()
+    local inv = e.get_inventory(defines.inventory.chest) or e.get_inventory(defines.inventory.cargo_wagon)
+    if inv and inv.supports_bar() then
+      local bar = inv.get_bar()
+      if bar and bar <= #inv then
+        out.inventory_slots_limit = bar - 1
+        out.inventory_slots_total = #inv
+      end
+    end
+  end)
+
+  -- Requester / buffer chest logistic requests.
+  pcall(function()
+    local point = e.get_logistic_point(defines.logistic_member_index.logistic_container)
+    if point and point.valid then
+      local reqs = {}
+      for _, sec in ipairs(point.sections or {}) do
+        if sec.valid and sec.active then
+          for _, f in ipairs(sec.filters or {}) do
+            if f and f.value and f.value.name then
+              reqs[#reqs + 1] = { name = f.value.name, min = f.min or 0, max = f.max }
+            end
+          end
+        end
+      end
+      if #reqs > 0 then out.logistic_requests = reqs end
+      if point.trash_not_requested then out.trash_not_requested = true end
+    end
+  end)
+
+  -- Splitter priority & filter.
+  if e.type == "splitter" then
+    pcall(function()
+      local sp = {}
+      if e.splitter_input_priority and e.splitter_input_priority ~= "none" then
+        sp.input_priority = e.splitter_input_priority
+      end
+      if e.splitter_output_priority and e.splitter_output_priority ~= "none" then
+        sp.output_priority = e.splitter_output_priority
+      end
+      if e.splitter_filter and e.splitter_filter.name then
+        sp.filter = e.splitter_filter.name
+      end
+      if next(sp) ~= nil then out.splitter = sp end
+    end)
+  end
+
+  -- Inserter filters & stack size override.
+  if e.type == "inserter" then
+    pcall(function()
+      local ins = {}
+      if e.use_filters then
+        local filters = {}
+        for i = 1, (e.filter_slot_count or 0) do
+          local f = e.get_filter(i)
+          if f and f.name then filters[#filters + 1] = f.name end
+        end
+        ins.filters = filters
+        ins.filter_mode = e.inserter_filter_mode
+      end
+      if (e.inserter_stack_size_override or 0) > 0 then
+        ins.stack_size = e.inserter_stack_size_override
+      end
+      if next(ins) ~= nil then out.inserter = ins end
+    end)
+  end
+
+  -- Rocket silo parts & launch status.
+  if e.type == "rocket-silo" then
+    pcall(function()
+      out.rocket_parts = e.rocket_parts
+      local st = e.rocket_silo_status
+      if st ~= nil and defines.rocket_silo_status then
+        for name, val in pairs(defines.rocket_silo_status) do
+          if val == st then out.rocket_silo_status = name break end
+        end
+      end
+    end)
+  end
+
+  -- Train stop name, train limit & priority.
+  if e.type == "train-stop" then
+    pcall(function()
+      local ts = { name = e.backer_name, priority = e.train_stop_priority }
+      if e.trains_limit and e.trains_limit < 4294967295 then
+        ts.trains_limit = e.trains_limit
+      end
+      out.train_stop = ts
+    end)
+  end
+
+  -- Cargo wagon slot filters summary.
+  if e.type == "cargo-wagon" then
+    pcall(function()
+      local inv = e.get_inventory(defines.inventory.cargo_wagon)
+      if inv and inv.supports_filters() then
+        local counts = {}
+        for i = 1, #inv do
+          local f = inv.get_filter(i)
+          local fname = type(f) == "table" and f.name or (type(f) == "string" and f or nil)
+          if fname then counts[fname] = (counts[fname] or 0) + 1 end
+        end
+        if next(counts) ~= nil then out.wagon_filters = counts end
+      end
+    end)
+  end
+
+  -- Compact circuit wire connection summary.
+  local wires = circuit.wire_summary(e)
+  if wires then out.wires = wires end
 
   return out
 end

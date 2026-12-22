@@ -47,6 +47,25 @@ local function blocked_reason(c, pos)
   return "the spot is blocked — try a nearby position"
 end
 
+local function find_matching_ghost(c, pos, entity_name, radius)
+  local best, best_d2 = nil, math.huge
+  for _, g in ipairs(c.surface.find_entities_filtered({
+    position = pos,
+    radius = radius,
+    type = "entity-ghost",
+    force = c.force,
+  })) do
+    if g.valid and g.ghost_name == entity_name then
+      local dx, dy = g.position.x - pos.x, g.position.y - pos.y
+      local d2 = dx * dx + dy * dy
+      if d2 < best_d2 then
+        best, best_d2 = g, d2
+      end
+    end
+  end
+  return best
+end
+
 M.place = {}
 
 function M.place.start(task)
@@ -84,13 +103,37 @@ function M.place.tick(task)
     return { status = "failed", detail = "I no longer have any " .. task.item .. " in my inventory" }
   end
 
-  local can_place = c.surface.can_place_entity({
-    name = task._entity_name,
-    position = task.position,
-    direction = task.direction,
-    force = c.force,
-    build_check_type = defines.build_check_type.manual,
-  })
+  -- Building over a matching player-force ghost should succeed just like a
+  -- human hand-placing on top of a blueprint ghost. Check exact center first,
+  -- then widen to 1.0 when placement is blocked (covers 3x3 entities snapped
+  -- 0.707 tiles from integer coordinates without stealing adjacent ghosts).
+  local matching_ghost = find_matching_ghost(c, task.position, task._entity_name, 0.5)
+  local can_place = false
+  if not matching_ghost then
+    can_place = c.surface.can_place_entity({
+      name = task._entity_name,
+      position = task.position,
+      direction = task.direction,
+      force = c.force,
+      build_check_type = defines.build_check_type.manual,
+    })
+    if not can_place then
+      matching_ghost = find_matching_ghost(c, task.position, task._entity_name, 1.0)
+    end
+  end
+  if matching_ghost then
+    local _, revived = matching_ghost.revive({ raise_revive = true })
+    if revived then
+      c.remove_item({ name = task.item, count = 1 })
+      return {
+        status = "done",
+        detail = string.format("placed %s at (%.1f, %.1f)%s",
+          task.item, revived.position.x, revived.position.y,
+          task.direction ~= 0 and (" facing " .. dir_name(task.direction)) or ""),
+      }
+    end
+  end
+
   if not can_place then
     return {
       status = "failed",

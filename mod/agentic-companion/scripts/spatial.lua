@@ -3,6 +3,7 @@
 -- clear rectangle) and describe_prototype (geometry/energy facts about items,
 -- entities and recipes). All instant methods — no tasks, no side effects.
 local companion = require("scripts.companion")
+local vision = require("scripts.vision")
 
 local M = {}
 
@@ -547,6 +548,125 @@ function M.describe_prototype(params)
     end
   end
   return out
+end
+
+local OVERVIEW_DEFAULT_RADIUS = 320
+local OVERVIEW_MAX_RADIUS = 640
+
+-- Chunk-resolution overview of all charted/explored ground around center
+-- (adapted from linsyking/factorio-mcp, MIT).
+function M.map_overview(params)
+  local c = companion.require_companion()
+  local surface, force = c.surface, c.force
+  local center = c.position
+  if type(params.center) == "table" and type(params.center.x) == "number" and type(params.center.y) == "number" then
+    center = params.center
+  end
+  local r = math.max(32, math.min(tonumber(params.radius) or OVERVIEW_DEFAULT_RADIUS, OVERVIEW_MAX_RADIUS))
+  local chunks = vision.known_chunks(surface, force, center.x - r, center.y - r, center.x + r, center.y + r)
+
+  local names = {}
+  pcall(function()
+    for name, n in pairs(surface.get_resource_counts()) do
+      if n > 0 then names[#names + 1] = name end
+    end
+  end)
+  table.sort(names)
+
+  local cats = {}
+  local function add(cat, cx, cy, n)
+    if n <= 0 then return end
+    cats[cat] = cats[cat] or {}
+    cats[cat][cx .. "," .. cy] = { cx = cx, cy = cy, n = n }
+  end
+  for _, ch in ipairs(chunks) do
+    local cx, cy = ch[1], ch[2]
+    local area = { { cx * 32, cy * 32 }, { cx * 32 + 32, cy * 32 + 32 } }
+    if surface.count_entities_filtered({ area = area, type = "resource", limit = 1 }) > 0 then
+      for _, name in ipairs(names) do
+        add(name, cx, cy, surface.count_entities_filtered({ area = area, name = name }))
+      end
+    end
+    add("rocks", cx, cy, surface.count_entities_filtered({ area = area, type = "simple-entity" }))
+    add("trees", cx, cy, surface.count_entities_filtered({ area = area, type = "tree" }))
+    pcall(function()
+      add("water", cx, cy, surface.count_tiles_filtered({ area = area, collision_mask = "water_tile" }))
+    end)
+    add("enemy base", cx, cy, surface.count_entities_filtered({
+      area = area, force = "enemy", type = { "unit-spawner", "turret" },
+    }))
+  end
+
+  local groups = {}
+  for cat, cells in pairs(cats) do
+    local seen = {}
+    for k, cell in pairs(cells) do
+      if not seen[k] then
+        local stack, comp = { cell }, {}
+        seen[k] = true
+        while #stack > 0 do
+          local cur = table.remove(stack)
+          comp[#comp + 1] = cur
+          for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+            local nk = (cur.cx + d[1]) .. "," .. (cur.cy + d[2])
+            if cells[nk] and not seen[nk] then
+              seen[nk] = true
+              stack[#stack + 1] = cells[nk]
+            end
+          end
+        end
+        local total, sx, sy = 0, 0, 0
+        local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
+        for _, cell2 in ipairs(comp) do
+          total = total + cell2.n
+          sx = sx + (cell2.cx * 32 + 16) * cell2.n
+          sy = sy + (cell2.cy * 32 + 16) * cell2.n
+          x1, y1 = math.min(x1, cell2.cx * 32), math.min(y1, cell2.cy * 32)
+          x2, y2 = math.max(x2, cell2.cx * 32 + 32), math.max(y2, cell2.cy * 32 + 32)
+        end
+        local gx, gy = sx / total, sy / total
+        local nearest = { x = math.floor(gx + 0.5), y = math.floor(gy + 0.5) }
+        if cat ~= "rocks" and cat ~= "trees" and cat ~= "water" then
+          local filter = { position = { gx, gy }, radius = 48, limit = 64 }
+          if cat == "enemy base" then
+            filter.force = "enemy"
+            filter.type = { "unit-spawner", "turret" }
+          else
+            filter.name = cat
+          end
+          local best, bd
+          for _, e in ipairs(surface.find_entities_filtered(filter)) do
+            local dd = (e.position.x - gx) ^ 2 + (e.position.y - gy) ^ 2
+            if not bd or dd < bd then best, bd = e, dd end
+          end
+          if best then nearest = { x = math.floor(best.position.x + 0.5), y = math.floor(best.position.y + 0.5) } end
+        end
+        groups[#groups + 1] = {
+          kind = cat,
+          count = total,
+          chunks = #comp,
+          center = { x = math.floor(gx + 0.5), y = math.floor(gy + 0.5) },
+          at = nearest,
+          area = { x1 = x1, y1 = y1, x2 = x2, y2 = y2 },
+          distance = math.floor(math.sqrt((gx - c.position.x) ^ 2 + (gy - c.position.y) ^ 2) + 0.5),
+        }
+      end
+    end
+  end
+  table.sort(groups, function(a, b) return a.distance < b.distance end)
+  local capped = {}
+  for i = 1, math.min(#groups, 60) do capped[i] = groups[i] end
+
+  local ax, ay = math.floor((center.x - r) / 32), math.floor((center.y - r) / 32)
+  local bx, by = math.floor((center.x + r) / 32), math.floor((center.y + r) / 32)
+  return {
+    surface = surface.name,
+    center = { x = math.floor(center.x + 0.5), y = math.floor(center.y + 0.5) },
+    radius = r,
+    known_chunks = #chunks,
+    total_chunks = (bx - ax + 1) * (by - ay + 1),
+    groups = capped,
+  }
 end
 
 return M

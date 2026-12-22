@@ -1,6 +1,6 @@
--- fight: anchored area combat. Walks into gun range, re-sets shooting_state
--- every tick (one-shot writes, like walking_state), moves to the next enemy
--- until the radius is clear, retreats toward a player at low health.
+-- fight: anchored area combat for companions on foot or inside a vehicle
+-- (car / tank). Supports range-holding / kiting against melee enemies and safe
+-- retreat toward the force spawn point (never toward a Remote View camera).
 local companion = require("scripts.companion")
 local equipment = require("scripts.equipment")
 local walk = require("scripts.actions.walk")
@@ -9,7 +9,7 @@ local M = {}
 
 local ENEMY_TYPES = { "unit", "unit-spawner", "turret" }
 local DEFAULT_RADIUS = 20
-local MAX_RADIUS = 40
+local MAX_RADIUS = 45
 local DEFAULT_FLEE_BELOW = 0.3
 
 local function stop_shooting(c)
@@ -18,7 +18,51 @@ local function stop_shooting(c)
   end)
 end
 
+local function stop_vehicle(c)
+  pcall(function()
+    c.riding_state = {
+      acceleration = defines.riding.acceleration.nothing,
+      direction = defines.riding.direction.straight,
+    }
+  end)
+end
+
+local function vehicle_gun_range(v)
+  local range = 18
+  pcall(function()
+    local guns = v.prototype.guns
+    local idx = v.selected_gun_index or 1
+    if guns then
+      local i = 0
+      for _, g in pairs(guns) do
+        i = i + 1
+        if i == idx and g.attack_parameters and type(g.attack_parameters.range) == "number" then
+          range = g.attack_parameters.range
+          break
+        end
+      end
+    end
+  end)
+  return range
+end
+
+local function vehicle_ammo(v)
+  local n = 0
+  pcall(function()
+    local inv = v.get_inventory(defines.inventory.car_ammo)
+    if inv then
+      for i = 1, #inv do
+        if inv[i].valid_for_read then n = n + inv[i].count end
+      end
+    end
+  end)
+  return n
+end
+
 local function gun_range(c)
+  if c.vehicle and c.vehicle.valid then
+    return vehicle_gun_range(c.vehicle)
+  end
   local range = 15
   local name = equipment.current_gun(c)
   if name then
@@ -31,6 +75,9 @@ local function gun_range(c)
 end
 
 local function total_ammo(c)
+  if c.vehicle and c.vehicle.valid then
+    return vehicle_ammo(c.vehicle)
+  end
   local n = 0
   pcall(function()
     local inv = c.get_inventory(defines.inventory.character_ammo)
@@ -47,14 +94,64 @@ local function kills_phrase(n)
   return string.format("%d kill%s", n, n == 1 and "" or "s")
 end
 
+local function safe_retreat_point(c)
+  local sp = c.force.get_spawn_position(c.surface)
+  local p = game.connected_players[1]
+  -- Never retreat toward a Remote View camera (it may hover over a biter nest);
+  -- only use a connected player's physical character if they are controlling it.
+  if p and p.character and p.character.valid and p.controller_type == defines.controllers.character then
+    return { x = p.character.position.x, y = p.character.position.y }
+  end
+  return { x = sp.x, y = sp.y }
+end
+
+local function kite_direction(from, away_from)
+  local dx, dy = from.x - away_from.x, from.y - away_from.y
+  local angle = math.atan2(dy, dx)
+  -- Convert screen angle (0=E, pi/2=S) into 8-way Factorio defines.direction.
+  local oct = math.floor(((angle / math.pi) * 4) + 0.5) % 8
+  local map = {
+    [0] = defines.direction.east,
+    [1] = defines.direction.southeast,
+    [2] = defines.direction.south,
+    [3] = defines.direction.southwest,
+    [4] = defines.direction.west,
+    [5] = defines.direction.northwest,
+    [6] = defines.direction.north,
+    [7] = defines.direction.northeast,
+  }
+  return map[oct] or defines.direction.north
+end
+
+local function desired_orientation(from, to)
+  return (math.atan2(to.x - from.x, -(to.y - from.y)) / (2 * math.pi)) % 1
+end
+
+local function steer_vehicle(c, v, dest, reverse)
+  local diff = (desired_orientation(v.position, dest) - v.orientation + 0.5) % 1 - 0.5
+  local steer = defines.riding.direction.straight
+  if diff > 0.02 then
+    steer = defines.riding.direction.right
+  elseif diff < -0.02 then
+    steer = defines.riding.direction.left
+  end
+  c.riding_state = {
+    acceleration = reverse and defines.riding.acceleration.reversing or defines.riding.acceleration.accelerating,
+    direction = steer,
+  }
+end
+
 function M.start(task)
   local c = companion.require_companion()
-  local gun = equipment.current_gun(c)
-  if not gun then
-    error("equip a gun first — I have none. Give me e.g. a pistol and use equip")
+  local in_vehicle = c.vehicle and c.vehicle.valid
+  if not in_vehicle then
+    local gun = equipment.current_gun(c)
+    if not gun then
+      error("equip a gun first — I have none. Give me e.g. a pistol and use equip (or board a tank/car)")
+    end
   end
   if total_ammo(c) == 0 then
-    error("no ammo for my " .. gun .. " — hand me some and equip it")
+    error("no ammo loaded for my " .. (in_vehicle and c.vehicle.name or equipment.current_gun(c)) .. " — load ammo first")
   end
   task.radius = math.min(tonumber(task.radius) or DEFAULT_RADIUS, MAX_RADIUS)
   task.flee_below = tonumber(task.flee_below) or DEFAULT_FLEE_BELOW
@@ -92,21 +189,27 @@ function M.tick(task)
     return { status = "failed", detail = "the companion character is gone" }
   end
   local f = task._fight
+  local v = (c.vehicle and c.vehicle.valid) and c.vehicle or nil
+  local body = v or c
 
-  -- Low health → break off and retreat toward a player (or the spawn point).
   local max_health = 250
-  pcall(function() max_health = c.max_health end)
-  if (c.health or 0) / max_health < task.flee_below then
+  pcall(function() max_health = body.max_health end)
+  if (body.health or 0) / max_health < task.flee_below then
     stop_shooting(c)
-    if not f.retreat then
-      local dest
-      local p = game.connected_players[1]
-      if p and p.character then
-        dest = { x = p.position.x, y = p.position.y }
-      else
-        local sp = c.force.get_spawn_position(c.surface)
-        dest = { x = sp.x, y = sp.y }
+    local dest = safe_retreat_point(c)
+    if v then
+      local dx, dy = dest.x - v.position.x, dest.y - v.position.y
+      if dx * dx + dy * dy < 100 then
+        stop_vehicle(c)
+        return {
+          status = "done",
+          detail = string.format("retreated in %s at low health after %s", v.name, kills_phrase(f.kills)),
+        }
       end
+      steer_vehicle(c, v, dest, false)
+      return nil
+    end
+    if not f.retreat then
       f.retreat = {}
       walk.begin(f.retreat, c, dest, 3)
     end
@@ -121,7 +224,6 @@ function M.tick(task)
     return nil
   end
 
-  -- Current target (re-acquire when dead/invalid; count the kill if we were on it).
   local target = f.target
   if not (target and target.valid) then
     if f.engaged then
@@ -133,23 +235,30 @@ function M.tick(task)
     f.walk = nil
     if not target then
       stop_shooting(c)
+      if v then stop_vehicle(c) end
       return { status = "done", detail = string.format("area cleared — %s", kills_phrase(f.kills)) }
     end
   end
 
   if total_ammo(c) == 0 then
     stop_shooting(c)
+    if v then stop_vehicle(c) end
     return {
       status = "failed",
       detail = string.format("out of ammo after %s — enemies remain, bring me more ammo", kills_phrase(f.kills)),
     }
   end
 
-  local dx, dy = target.position.x - c.position.x, target.position.y - c.position.y
+  f.range = gun_range(c)
+  local dx, dy = target.position.x - body.position.x, target.position.y - body.position.y
   local dist = math.sqrt(dx * dx + dy * dy)
+
   if dist > f.range - 1 then
     stop_shooting(c)
-    -- Walk toward the target; re-plan when it has drifted from the walk goal.
+    if v then
+      steer_vehicle(c, v, target.position, false)
+      return nil
+    end
     if not f.walk or not f.walk_goal
       or math.abs(f.walk_goal.x - target.position.x) + math.abs(f.walk_goal.y - target.position.y) > 3 then
       f.walk = {}
@@ -158,7 +267,6 @@ function M.tick(task)
     end
     local r = walk.step(f.walk, c, task.id)
     if type(r) == "table" then
-      -- Unreachable (water in between?) — drop this target and look for another.
       f.target = nil
       f.walk = nil
     elseif r == "arrived" then
@@ -167,7 +275,19 @@ function M.tick(task)
     return nil
   end
 
-  c.walking_state = { walking = false }
+  -- Kiting: if a melee enemy closes too near while we have range, back off
+  -- while continuing to fire!
+  local kite_dist = math.min(f.range * 0.45, 7)
+  if dist < kite_dist and target.type == "unit" then
+    if v then
+      steer_vehicle(c, v, target.position, true)
+    else
+      c.walking_state = { walking = true, direction = kite_direction(c.position, target.position) }
+    end
+  else
+    if v then stop_vehicle(c) else c.walking_state = { walking = false } end
+  end
+
   f.engaged = true
   c.shooting_state = {
     state = defines.shooting.shooting_enemies,

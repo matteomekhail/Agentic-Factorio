@@ -78,7 +78,12 @@ async function main(): Promise<void> {
   const names = tools.map((t) => t.name);
   const expected = ["say", "look_around", "walk_to", "mine", "place_entity", "craft_items",
     "insert_items", "extract_items", "set_recipe", "rotate_entity", "inspect_entity",
-    "start_research", "follow_player", "respawn", "stop", "connect_status", "read_chat", "wait_for_chat",
+    "start_research", "list_technologies", "cancel_research", "follow_player", "respawn", "stop", "connect_status", "read_chat", "wait_for_chat",
+    "production_stats", "equipment_grid", "equip_equipment", "unequip_equipment",
+    "plan_build", "build_ghosts", "plan_upgrade", "plan_deconstruct", "cancel_plan", "plan_status",
+    "export_blueprint", "configure_entity", "connect_wire", "read_circuit",
+    "map_overview", "map_warnings", "alerts", "battle_report",
+    "trace_belt", "measure_belt", "route_belt", "route_pipe", "throw_capsule", "set_status",
     "register_factorio_agent", "coordinate_submit_jobs", "coordinate_claim_job", "coordinate_takeover_job", "lease_companion",
     "reserve_build_area", "wait_for_agent_events", "coordination_status"];
   const missing = expected.filter((n) => !names.includes(n));
